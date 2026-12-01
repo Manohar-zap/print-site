@@ -218,11 +218,11 @@ body{background:var(--black);color:var(--white);font-family:var(--font-b);font-s
   <div class="modal">
     <button class="modal-close" onclick="document.getElementById('register-modal').classList.add('hidden')">✕</button>
     <div class="modal-title">Register your shop</div>
-    <div class="modal-sub">Welcome! Enter your shop details once to link your Google account and start receiving print orders.</div>
+    <div class="modal-sub">Welcome! Enter your shop details to create your account. An Admin will confirm your shop before it becomes visible to customers.</div>
     <div class="form-group"><label class="form-label">Shop name</label><input class="form-input" id="reg-name" placeholder="e.g. Copy King — MG Road"/></div>
     <div class="form-group"><label class="form-label">Address</label><input class="form-input" id="reg-addr" placeholder="Full address (e.g. Near North Gate)"/></div>
-    <div class="form-group"><label class="form-label">Shop code (customers use this to select your shop)</label><input class="form-input" id="reg-code" placeholder="e.g. PH-2041" maxlength="10"/></div>
-    <button class="btn btn-primary btn-full" id="btn-reg-shop" onclick="registerShop()">Create shop & Open Dashboard →</button>
+    <div class="form-group"><label class="form-label">Shop code (auto-suggested, editable)</label><input class="form-input" id="reg-code" placeholder="e.g. PH-2041" maxlength="10"/></div>
+    <button class="btn btn-primary btn-full" id="btn-reg-shop" onclick="registerShop()">Create Shop (Pending Admin Approval) →</button>
   </div>
 </div>
 
@@ -240,8 +240,9 @@ body{background:var(--black);color:var(--white);font-family:var(--font-b);font-s
         <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
         <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
       </svg>
-      Sign in with Google
+      Continue with Google
     </button>
+    <p style="margin-top:8px;margin-bottom:4px;font-size:11px;color:var(--gray);text-align:center">One-click sign in or create shopkeeper account with Google</p>
 
     <div class="login-divider"><span>or with email</span></div>
 
@@ -296,6 +297,13 @@ body{background:var(--black);color:var(--white);font-family:var(--font-b);font-s
 
       <!-- PAGE: QUEUE -->
       <div class="page active" id="page-queue">
+        <div id="approval-banner" class="hidden" style="background:rgba(255,170,0,.1);border:1px solid rgba(255,170,0,.35);border-radius:12px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div>
+            <div style="font-weight:700;color:var(--amber);font-size:14px">⏳ Waiting for Admin Confirmation</div>
+            <div style="font-size:12px;color:var(--gray);margin-top:2px">Your shop account is created, but it stays hidden from customers until the Admin confirms it.</div>
+          </div>
+          <span style="background:rgba(255,170,0,.15);color:var(--amber);border:1px solid rgba(255,170,0,.3);padding:4px 12px;border-radius:100px;font-size:11px;font-weight:600;white-space:nowrap">Pending Approval</span>
+        </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
           <div class="page-title" style="margin-bottom:0">Print Queue</div>
           <span style="font-size:12px;color:var(--gray)">Use the desktop app to print manually</span>
@@ -482,11 +490,15 @@ let realtimeChannel = null;
 let queueJobs = [];
 
 // ── TOAST ──────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
 function toast(msg, type = 'info') {
   const icons = { success: '✓', error: '✕', info: 'ℹ' };
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.innerHTML = `<span>${icons[type]}</span>${msg}`;
+  el.innerHTML = `<span>${icons[type]}</span>${escHtml(msg)}`;
   document.getElementById('toast-wrap').appendChild(el);
   setTimeout(() => el.remove(), 4000);
 }
@@ -672,6 +684,17 @@ function showPage(name, btn) {
   if (name === 'settings') loadSettings();
 }
 
+function applyApprovalUI(shop) {
+  const banner = document.getElementById('approval-banner');
+  if (banner) {
+    banner.classList.toggle('hidden', shop?.is_approved === true);
+  }
+  const topbarShop = document.getElementById('topbar-shop');
+  if (topbarShop && shop) {
+    topbarShop.textContent = shop.is_approved ? shop.name : `${shop.name} (Pending Approval)`;
+  }
+}
+
 // ── INIT AFTER LOGIN ───────────────────────────────────────
 async function initApp(user) {
   if (!user) return;
@@ -699,28 +722,33 @@ async function initApp(user) {
     }
   } catch (e) {}
 
+  // Redirect Super Admin to Admin Dashboard if they sign into Shopkeeper portal without a shop
+  if ((user.email || '').toLowerCase() === 'zapmanuu7@gmail.com') {
+    toast('Logged in as Admin (zapmanuu7@gmail.com). Redirecting to Admin Dashboard…', 'success');
+    setTimeout(() => {
+      const adminUrl = window.location.origin.includes('admin') ? '/' : '/admin.html';
+      window.location.href = adminUrl;
+    }, 800);
+    return;
+  }
+
   // Load shop
   try {
     const { data: shop, error } = await sb.from('shops').select('*').eq('owner_id', user.id).maybeSingle();
     if (!shop) {
-      if ((user.email || '').toLowerCase() === 'zapmanuu7@gmail.com') {
-        toast('Logged in as Super Admin. Redirecting to Admin Dashboard…', 'success');
-        setTimeout(() => {
-          const adminUrl = window.location.origin.includes('admin') ? '/' : '/admin.html';
-          window.location.href = adminUrl;
-        }, 1000);
-        return;
-      }
-      // New user without a registered shop — display registration popup
-      const userDisplayName = user.user_metadata?.full_name || user.user_metadata?.name || '';
+      // New user without a registered shop — display easy 1-step registration popup
+      const userDisplayName = user.user_metadata?.full_name || user.user_metadata?.name || (user.email ? user.email.split('@')[0] : '');
       if (userDisplayName && !document.getElementById('reg-name').value) {
         document.getElementById('reg-name').value = `${userDisplayName}'s Print Shop`;
+      }
+      if (!document.getElementById('reg-code').value) {
+        document.getElementById('reg-code').value = 'PH-' + Math.random().toString(36).slice(2, 6).toUpperCase();
       }
       document.getElementById('register-modal').classList.remove('hidden');
       return;
     }
     currentShop = shop;
-    document.getElementById('topbar-shop').textContent = shop.name;
+    applyApprovalUI(shop);
     document.getElementById('shop-status-select').value = shop.status || 'open';
 
     await trackWebShopPresence(shop);
@@ -769,18 +797,19 @@ async function registerShop() {
       return toast(`Shop code "${code}" is already taken. Please choose another code.`, 'error');
     }
 
-    // 3. Fast insert directly into shops table
+    // 3. Fast insert directly into shops table (requires Admin confirmation)
     const { data, error } = await sb.from('shops').insert({
       owner_id: user.id,
       name,
       address: addr,
       shop_code: code,
       status: 'open',
+      is_approved: false,
       auto_print: false
     }).select().single();
 
     if (error) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Create shop & Open Dashboard →'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Create Shop (Pending Admin Approval) →'; }
       return toast(error.message || 'Could not register shop', 'error');
     }
 
@@ -790,11 +819,12 @@ async function registerShop() {
     // 5. Instantly close modal and activate dashboard
     currentShop = data;
     document.getElementById('register-modal').classList.add('hidden');
-    document.getElementById('topbar-shop').textContent = data.name;
+    applyApprovalUI(data);
 
-    toast('Shop registered! Welcome to PrintHub 🎉', 'success');
+    toast('Shop created! Waiting for Admin confirmation before customers can see it.', 'info');
 
-    // 6. Load dashboard data in background
+    // 6. Load dashboard data and presence in background
+    trackWebShopPresence(data).catch(console.error);
     subscribeRealtime();
     loadQueue().catch(console.error);
     loadDayStats().catch(console.error);
@@ -805,7 +835,7 @@ async function registerShop() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = 'Create shop & Open Dashboard →';
+      btn.textContent = 'Create Shop (Pending Admin Approval) →';
     }
   }
 }
@@ -830,6 +860,19 @@ function subscribeRealtime() {
     }, payload => {
       loadQueue();
       loadDayStats();
+    })
+    .on('postgres_changes', {
+      event: 'UPDATE', schema: 'public', table: 'shops',
+      filter: `id=eq.${currentShop.id}`
+    }, payload => {
+      const wasApproved = currentShop?.is_approved;
+      currentShop = payload.new;
+      applyApprovalUI(currentShop);
+      if (!wasApproved && currentShop.is_approved) {
+        toast('🎉 Your shop has been confirmed by Admin! Customers can now see your shop.', 'success');
+      } else if (wasApproved && !currentShop.is_approved) {
+        toast('Shop visibility was paused by Admin.', 'info');
+      }
     })
     .subscribe(status => {
       const online = status === 'SUBSCRIBED';
@@ -877,18 +920,18 @@ function renderQueue() {
 
     card.innerHTML = `
       <div class="job-top">
-        <div class="job-token">${job.token || '—'}</div>
+        <div class="job-token">${escHtml(job.token || '—')}</div>
         <div class="job-info">
-          <div class="job-fname">${job.file_name}${job.is_priority ? '<span class="badge badge-priority">⚡ PRIORITY</span>' : ''}</div>
-          <div class="job-meta">${copies} · ${color} · ${job.paper_size} · ${job.sides}-sided · ${amt} · ${time}</div>
-          ${job.notes ? `<div class="job-meta" style="margin-top:3px;font-style:italic">📝 ${job.notes}</div>` : ''}
+          <div class="job-fname">${escHtml(job.file_name)}${job.is_priority ? '<span class="badge badge-priority">⚡ PRIORITY</span>' : ''}</div>
+          <div class="job-meta">${copies} · ${color} · ${escHtml(job.paper_size)} · ${escHtml(job.sides)}-sided · ${amt} · ${time}</div>
+          ${job.notes ? `<div class="job-meta" style="margin-top:3px;font-style:italic">📝 ${escHtml(job.notes)}</div>` : ''}
         </div>
-        <div class="job-badge"><span class="badge badge-${job.status}">${job.status}</span></div>
+        <div class="job-badge"><span class="badge badge-${escHtml(job.status)}">${escHtml(job.status)}</span></div>
       </div>
       <div class="job-actions">
-        <button class="btn btn-success btn-sm" onclick="markPrinting('${job.id}')">🖨 Print now</button>
-        <button class="btn btn-ghost btn-sm" onclick="markComplete('${job.id}')">✓ Mark done</button>
-        <button class="btn btn-danger btn-sm" onclick="markFailed('${job.id}')">✕ Fail</button>
+        <button class="btn btn-success btn-sm" onclick="markPrinting('${escHtml(job.id)}')">🖨 Print now</button>
+        <button class="btn btn-ghost btn-sm" onclick="markComplete('${escHtml(job.id)}')">✓ Mark done</button>
+        <button class="btn btn-danger btn-sm" onclick="markFailed('${escHtml(job.id)}')">✕ Fail</button>
       </div>
     `;
     el.appendChild(card);
@@ -909,13 +952,13 @@ function renderActiveJob(job) {
   const color = job.color_mode === 'bw' ? 'B&W' : 'Colour';
   el.innerHTML = `
     <div class="active-job-title">🖨 Printing now</div>
-    <div class="active-token-big">${job.token || '—'}</div>
-    <div class="active-file">${job.file_name}</div>
-    <div class="active-meta">${job.copies} cop${job.copies > 1 ? 'ies' : 'y'} · ${color} · ${job.paper_size}</div>
-    ${job.notes ? `<div class="active-meta" style="font-style:italic">📝 ${job.notes}</div>` : ''}
+    <div class="active-token-big">${escHtml(job.token || '—')}</div>
+    <div class="active-file">${escHtml(job.file_name)}</div>
+    <div class="active-meta">${job.copies} cop${job.copies > 1 ? 'ies' : 'y'} · ${color} · ${escHtml(job.paper_size)}</div>
+    ${job.notes ? `<div class="active-meta" style="font-style:italic">📝 ${escHtml(job.notes)}</div>` : ''}
     <div class="progress-bar"><div class="progress-fill" style="width:70%"></div></div>
-    <button class="btn btn-success btn-full" style="margin-bottom:8px" onclick="markComplete('${job.id}')">✓ Mark as completed</button>
-    <button class="btn btn-danger btn-full" onclick="markFailed('${job.id}')">✕ Mark as failed</button>
+    <button class="btn btn-success btn-full" style="margin-bottom:8px" onclick="markComplete('${escHtml(job.id)}')">✓ Mark as completed</button>
+    <button class="btn btn-danger btn-full" onclick="markFailed('${escHtml(job.id)}')">✕ Mark as failed</button>
   `;
 }
 
@@ -1031,13 +1074,13 @@ async function loadHistory() {
     const dt = new Date(o.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
     const color = o.color_mode === 'bw' ? 'B&W' : 'Colour';
     return `<tr>
-      <td class="token-cell">${o.token || '—'}</td>
-      <td>${o.file_name}</td>
-      <td>${o.copies}× · ${color} · ${o.paper_size}</td>
+      <td class="token-cell">${escHtml(o.token || '—')}</td>
+      <td>${escHtml(o.file_name)}</td>
+      <td>${o.copies}× · ${color} · ${escHtml(o.paper_size)}</td>
       <td>${amt}</td>
-      <td><span class="badge badge-${o.status}">${o.status}</span></td>
+      <td><span class="badge badge-${escHtml(o.status)}">${escHtml(o.status)}</span></td>
       <td style="color:var(--gray)">${dt}</td>
-      <td>${o.status === 'failed' ? `<button class="btn btn-ghost btn-sm" onclick="markPrinting('${o.id}')">Reprint</button>` : ''}</td>
+      <td>${o.status === 'failed' ? `<button class="btn btn-ghost btn-sm" onclick="markPrinting('${escHtml(o.id)}')">Reprint</button>` : ''}</td>
     </tr>`;
   }).join('');
 }

@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Printhub — Print Anything, Instantly</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
 <style>
@@ -270,7 +269,7 @@ h1 .blue{color:var(--blue)}
   <div class="hero">
     <div class="hero-badge"><div class="pulse"></div>Live in your city</div>
     <h1>Print your PDF<br><span class="blue">in 30 seconds.</span></h1>
-    <p class="hero-sub">Upload your PDF, pick a nearby shop, pay online or at the counter. Walk in with your token — the shop prints when ready.</p>
+    <p class="hero-sub">Upload your PDF, pick a nearby shop, and pay at the counter. Walk in with your token — the shop prints when ready.</p>
     <div class="hero-actions">
       <button class="btn btn-primary btn-lg" onclick="showScreen('order');startOrder()">Upload PDF &amp; print →</button>
       <button class="btn btn-ghost btn-lg" onclick="showScreen('track')">Track my order</button>
@@ -296,8 +295,8 @@ h1 .blue{color:var(--blue)}
       </div>
       <div class="step-card">
         <div class="step-n">02</div>
-        <div class="step-t">Configure &amp; pay</div>
-        <div class="step-d">Choose B&amp;W or colour, copies, paper size. Pay via Razorpay (UPI, card, wallet) or cash at the counter.</div>
+        <div class="step-t">Configure &amp; confirm</div>
+        <div class="step-d">Choose B&amp;W or colour, copies, paper size. Confirm your order and pay cash or UPI at the shop counter.</div>
       </div>
       <div class="step-card">
         <div class="step-n">03</div>
@@ -452,29 +451,21 @@ h1 .blue{color:var(--blue)}
       </div>
     </div>
 
-    <!-- PANEL 4: REVIEW & PAY -->
+    <!-- PANEL 4: REVIEW & CONFIRM -->
     <div class="panel" id="panel-4">
-      <div class="panel-title">Review &amp; Pay</div>
-      <div class="panel-sub">Confirm your order details</div>
+      <div class="panel-title">Review &amp; Confirm</div>
+      <div class="panel-sub">Confirm your order details — pay at the shop counter on pickup</div>
       <div class="review-box" id="review-box"></div>
-      <div style="margin-top:18px">
-        <p style="font-size:12px;color:var(--gray);margin-bottom:10px;font-weight:500">Payment method</p>
-        <div class="pay-opts">
-          <div class="pay-opt sel" id="pay-online" onclick="selPayMode('online')">
-            <div class="pay-opt-icon">💳</div>
-            <div class="pay-opt-name">Pay online</div>
-            <div class="pay-opt-desc">UPI · Card · Wallet</div>
-          </div>
-          <div class="pay-opt" id="pay-offline" onclick="selPayMode('offline')">
-            <div class="pay-opt-icon">💵</div>
-            <div class="pay-opt-name">Pay at shop</div>
-            <div class="pay-opt-desc">Cash or UPI to shopkeeper</div>
-          </div>
+      <div class="pay-opts">
+        <div class="pay-opt sel" style="cursor:default">
+          <div class="pay-opt-icon">💵</div>
+          <div class="pay-opt-name">Pay at shop</div>
+          <div class="pay-opt-desc">Cash or UPI to shopkeeper when collecting your prints</div>
         </div>
       </div>
       <div class="btn-row">
         <button class="btn btn-ghost" onclick="goStep(3)">← Back</button>
-        <button class="btn btn-primary" id="btn-confirm" onclick="confirmOrder()" style="flex:1;font-size:15px;padding:14px">🖨 Confirm &amp; Pay</button>
+        <button class="btn btn-primary" id="btn-confirm" onclick="confirmOrder()" style="flex:1;font-size:15px;padding:14px">🖨 Confirm Order (Pay at shop)</button>
       </div>
     </div>
 
@@ -562,7 +553,6 @@ h1 .blue{color:var(--blue)}
 // ── CONFIG — values injected from env.js ───────────────────────
 var SUPABASE_URL = (window.__ENV && window.__ENV.SUPABASE_URL) ? window.__ENV.SUPABASE_URL : '';
 var SUPABASE_ANON_KEY = (window.__ENV && window.__ENV.SUPABASE_ANON_KEY) ? window.__ENV.SUPABASE_ANON_KEY : '';
-var RAZORPAY_KEY = (window.__ENV && window.__ENV.RAZORPAY_KEY) ? window.__ENV.RAZORPAY_KEY : '';
 
 // ── INIT ────────────────────────────────────────────────────
 // autoRefreshToken & persistSession disabled: this page is anonymous (no login),
@@ -580,7 +570,6 @@ let selectedFile = null;
 let selectedShop = null;
 let copies = 1;
 let isPriority = false;
-let payMode = 'online';
 let activeOrderId = null;
 let realtimeSub = null;
 let currentToken = null;
@@ -592,11 +581,15 @@ const state = { color: 'bw', paper: 'A4', sides: 'single' };
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
 
 // ── TOAST ───────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
 function toast(msg, type = 'inf') {
   const ic = { ok: '✓', err: '✕', inf: 'ℹ' };
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.innerHTML = `<span>${ic[type]}</span>${msg}`;
+  el.innerHTML = `<span>${ic[type]}</span>${escHtml(msg)}`;
   document.getElementById('toasts').appendChild(el);
   setTimeout(() => el.remove(), 4500);
 }
@@ -735,9 +728,10 @@ async function loadShops() {
   await new Promise(r => setTimeout(r, 400));
   syncPresenceShops();
 
-  const { data, error } = await sb.from('shops').select('*').order('created_at');
+  const { data, error } = await sb.from('shops').select('*').eq('is_approved', true).order('created_at');
   if (error || !data?.length) {
-    el.innerHTML = '<div style="color:var(--gray);text-align:center;padding:40px;font-size:13px">No print shops found. Try again shortly.</div>';
+    loadedShops = [];
+    el.innerHTML = '<div style="color:var(--gray);text-align:center;padding:40px;font-size:13px">No confirmed print shops available yet. Check back shortly.</div>';
     return;
   }
   loadedShops = data;
@@ -794,12 +788,12 @@ function renderShopsList() {
       <div class="shop-dot ${dotCls}"></div>
       <div class="shop-info">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px">
-          <div class="shop-name">${shop.name}</div>
+          <div class="shop-name">${escHtml(shop.name)}</div>
           <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:100px;${isClickable ? 'background:rgba(0,230,122,.12);color:var(--green);border:1px solid rgba(0,230,122,.25)' : 'background:rgba(255,68,68,.1);color:var(--red);border:1px solid rgba(255,68,68,.2)'}">
             ${isClickable ? 'Accepting Orders' : 'Closed'}
           </span>
         </div>
-        <div class="shop-addr">${shop.address}</div>
+        <div class="shop-addr">${escHtml(shop.address)}</div>
         <div class="shop-tags"><span class="shop-tag">${statusTxt}</span></div>
       </div>
     `;
@@ -839,24 +833,16 @@ function calcCost() {
 function buildReview() {
   const { base, priExtra, total, perPage, totalPages } = calcCost();
   document.getElementById('review-box').innerHTML = `
-    <div class="rv-row"><span class="rv-k">File</span><span class="rv-v" style="max-width:240px;text-align:right;word-break:break-all">${selectedFile.name}</span></div>
+    <div class="rv-row"><span class="rv-k">File</span><span class="rv-v" style="max-width:240px;text-align:right;word-break:break-all">${escHtml(selectedFile.name)}</span></div>
     <div class="rv-row"><span class="rv-k">Pages</span><span class="rv-v">${pdfPageCount} page${pdfPageCount > 1 ? 's' : ''} × ${copies} cop${copies > 1 ? 'ies' : 'y'} = ${totalPages} total</span></div>
     <div class="rv-row"><span class="rv-k">Color</span><span class="rv-v">${state.color === 'bw' ? 'Black & White' : 'Colour'} · ₹${perPage}/page</span></div>
-    <div class="rv-row"><span class="rv-k">Paper</span><span class="rv-v">${state.paper}</span></div>
+    <div class="rv-row"><span class="rv-k">Paper</span><span class="rv-v">${escHtml(state.paper)}</span></div>
     <div class="rv-row"><span class="rv-k">Sides</span><span class="rv-v">${state.sides === 'single' ? 'Single-sided' : 'Double-sided'}</span></div>
-    <div class="rv-row"><span class="rv-k">Shop</span><span class="rv-v">${selectedShop.name}</span></div>
+    <div class="rv-row"><span class="rv-k">Shop</span><span class="rv-v">${escHtml(selectedShop.name)}</span></div>
     ${isPriority ? `<div class="rv-row"><span class="rv-k">Priority</span><span class="rv-v" style="color:var(--amber)">⚡ Yes · +₹${priExtra}</span></div>` : ''}
     <div class="rv-total"><span class="rv-total-lbl">Total</span><span class="rv-total-amt">₹${total}</span></div>
   `;
-  document.getElementById('btn-confirm').textContent = payMode === 'online' ? '💳 Pay ₹' + total : '🖨 Confirm (Pay ₹' + total + ' at shop)';
-}
-
-function selPayMode(mode) {
-  payMode = mode;
-  document.getElementById('pay-online').classList.toggle('sel', mode === 'online');
-  document.getElementById('pay-offline').classList.toggle('sel', mode === 'offline');
-  const { total } = calcCost();
-  document.getElementById('btn-confirm').textContent = mode === 'online' ? '💳 Pay ₹' + total : '🖨 Confirm (Pay ₹' + total + ' at shop)';
+  document.getElementById('btn-confirm').textContent = '🖨 Confirm Order (Pay ₹' + total + ' at shop)';
 }
 
 // ── CONFIRM ORDER ────────────────────────────────────────────
@@ -874,86 +860,35 @@ async function confirmOrder() {
     });
     if (upErr) throw new Error('Upload failed: ' + upErr.message);
 
-    // Get signed URL (48h)
-    const { data: signedData } = await sb.storage.from('print-files').createSignedUrl(filePath, 172800);
-    const fileUrl = signedData?.signedUrl || filePath;
-
     btn.textContent = 'Creating order…';
 
-    // 2. Get next token via Supabase function
-    const { data: tokenData } = await sb.rpc('get_next_token', { p_shop_id: selectedShop.id });
-    const token = tokenData || 'A00';
+    // 2. Create order atomically via secure RPC (server validates shop approval, token & pricing)
+    const { data: orderRows, error: orderErr } = await sb.rpc('create_order', {
+      p_shop_id: selectedShop.id,
+      p_file_url: filePath,
+      p_file_name: selectedFile.name,
+      p_file_size: selectedFile.size,
+      p_copies: copies,
+      p_color_mode: state.color,
+      p_paper_size: state.paper,
+      p_sides: state.sides,
+      p_notes: document.getElementById('notes').value || null,
+      p_is_priority: isPriority,
+      p_pages: pdfPageCount,
+    });
 
-    // 3. Create order (no user_id — anonymous)
-    const { data: order, error: orderErr } = await sb.from('orders').insert({
-      token,
-      shop_id: selectedShop.id,
-      file_url: fileUrl,
-      file_name: selectedFile.name,
-      file_size: selectedFile.size,
-      copies,
-      color_mode: state.color,
-      paper_size: state.paper,
-      sides: state.sides,
-      notes: document.getElementById('notes').value || null,
-      is_priority: isPriority,
-      priority_fee: isPriority ? 700 : 0,
-      payment_mode: payMode,
-      status: payMode === 'offline' ? 'queued' : 'pending',
-      payment_status: 'unpaid',
-      pages: pdfPageCount,
-      amount_total: calcCost().total * 100,
-      amount_shop: Math.round(calcCost().base * 100 * 2 / 3),
-      amount_platform: calcCost().total * 100 - Math.round(calcCost().base * 100 * 2 / 3),
-    }).select().single();
-
-    if (orderErr) throw new Error('Order failed: ' + orderErr.message);
+    const order = Array.isArray(orderRows) ? orderRows[0] : orderRows;
+    if (orderErr || !order) throw new Error('Order failed: ' + (orderErr?.message || 'Unknown error'));
+    const token = order.token;
     activeOrderId = order.id;
     currentToken = token;
 
-    if (payMode === 'online') {
-      btn.textContent = 'Opening Razorpay…';
-      await openRazorpay(order, token);
-    } else {
-      showSuccess(order, token);
-    }
+    showSuccess(order, token);
   } catch (err) {
     toast(err.message, 'err');
     btn.disabled = false;
-    btn.textContent = payMode === 'online' ? '💳 Pay & Confirm' : '🖨 Confirm (Pay at shop)';
+    btn.textContent = '🖨 Confirm Order (Pay at shop)';
   }
-}
-
-// ── RAZORPAY ─────────────────────────────────────────────────
-async function openRazorpay(order, token) {
-  const amt = order.amount_total || calcCost().total * 100;
-  const rzp = new window.Razorpay({
-    key: RAZORPAY_KEY,
-    amount: amt,
-    currency: 'INR',
-    name: 'Printhub',
-    description: `Token ${token} · ${selectedShop.name}`,
-    handler: async function(response) {
-      // Mark paid & queued
-      await sb.from('orders').update({
-        payment_status: 'paid',
-        status: 'queued',
-        razorpay_id: response.razorpay_payment_id,
-      }).eq('id', order.id);
-      showSuccess({ ...order, status: 'queued', payment_status: 'paid' }, token);
-    },
-    prefill: {},
-    theme: { color: '#1a6bff' },
-    modal: {
-      ondismiss: () => {
-        toast('Payment cancelled', 'inf');
-        const btn = document.getElementById('btn-confirm');
-        btn.disabled = false;
-        btn.textContent = '💳 Pay & Confirm';
-      }
-    }
-  });
-  rzp.open();
 }
 
 // ── SUCCESS ──────────────────────────────────────────────────
@@ -971,19 +906,36 @@ function showSuccess(order, token) {
   document.getElementById('tr1').classList.add('done'); document.getElementById('tr1').textContent = '✓';
   document.getElementById('tr2').classList.add('pulse');
   goStepRaw(5);
-  subscribeOrder(order.id);
+  subscribeOrder(token);
 }
 
 function goStepRaw(n) {
   document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i + 1 === n));
 }
 
-function subscribeOrder(orderId) {
-  if (realtimeSub) sb.removeChannel(realtimeSub);
-  realtimeSub = sb.channel(`order-track-${orderId}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${orderId}` },
-      payload => updateTracker(payload.new.status))
-    .subscribe();
+let trackPollTimer = null;
+function stopOrderTracking() {
+  if (trackPollTimer) { clearInterval(trackPollTimer); trackPollTimer = null; }
+  if (realtimeSub) { sb.removeChannel(realtimeSub); realtimeSub = null; }
+}
+
+function subscribeOrder(token) {
+  stopOrderTracking();
+  if (!token) return;
+  let lastStatus = null;
+  trackPollTimer = setInterval(async () => {
+    try {
+      const { data: rows } = await sb.rpc('get_order_by_token', { p_token: token });
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      if (row && row.status !== lastStatus) {
+        lastStatus = row.status;
+        updateTracker(row.status);
+        if (['completed', 'ready', 'cancelled', 'failed'].includes(row.status)) {
+          stopOrderTracking();
+        }
+      }
+    } catch {}
+  }, 4000);
 }
 
 const STATUS_STAGE = { queued: 1, downloading: 1, printing: 2, ready: 3, completed: 3 };
@@ -1022,12 +974,8 @@ async function trackOrder() {
   const token = document.getElementById('track-input').value.trim().toUpperCase();
   if (!token || token.length < 2) return toast('Enter a valid token (e.g. A24)', 'err');
 
-  const { data, error } = await sb.from('orders')
-    .select('*, shops(name, address)')
-    .eq('token', token)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { data: rows, error } = await sb.rpc('get_order_by_token', { p_token: token });
+  const data = Array.isArray(rows) ? rows[0] : rows;
 
   const resultEl = document.getElementById('track-result');
 
@@ -1039,7 +987,7 @@ async function trackOrder() {
 
   resultEl.style.display = 'block';
   document.getElementById('tr-token-disp').textContent = data.token;
-  document.getElementById('tr-shop-disp').textContent = data.shops?.name || '—';
+  document.getElementById('tr-shop-disp').textContent = data.shop_name || '—';
 
   // Status steps
   const allSteps = [
@@ -1077,23 +1025,23 @@ async function trackOrder() {
   document.getElementById('tr-order-details').innerHTML = `
     <p style="font-size:12px;color:var(--gray);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px">Order details</p>
     <div style="display:flex;flex-direction:column;gap:0;font-size:13px">
-      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">File</span><span style="font-weight:500;max-width:200px;text-align:right;word-break:break-all">${data.file_name}</span></div>
-      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Shop</span><span style="font-weight:500">${data.shops?.name || '—'}</span></div>
-      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Copies</span><span>${data.copies}</span></div>
+      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">File</span><span style="font-weight:500;max-width:200px;text-align:right;word-break:break-all">${escHtml(data.file_name)}</span></div>
+      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Shop</span><span style="font-weight:500">${escHtml(data.shop_name || '—')}</span></div>
+      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Copies</span><span>${escHtml(data.copies)}</span></div>
       <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Color</span><span>${data.color_mode === 'bw' ? 'Black & White' : 'Colour'}</span></div>
-      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Payment</span><span>${data.payment_mode} · ${data.payment_status}</span></div>
+      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="color:var(--gray)">Payment</span><span>${escHtml(data.payment_mode)} · ${escHtml(data.payment_status)}</span></div>
       <div style="display:flex;justify-content:space-between;padding:8px 0"><span style="color:var(--gray)">Priority</span><span>${data.is_priority ? '⚡ Yes' : 'No'}</span></div>
     </div>
   `;
 
-  // Live subscribe
-  subscribeOrder(data.id);
+  // Live poll tracking
+  subscribeOrder(data.token);
   toast('Order found! Showing live status.', 'ok');
 }
 
 // ── START / RESET ────────────────────────────────────────────
 function startOrder() {
-  selectedFile = null; selectedShop = null; copies = 1; isPriority = false; payMode = 'online';
+  selectedFile = null; selectedShop = null; copies = 1; isPriority = false;
   state.color = 'bw'; state.paper = 'A4'; state.sides = 'single';
   clearFile();
   document.querySelectorAll('[data-g]').forEach(b => b.classList.toggle('sel', ['bw','A4','single'].includes(b.dataset.v)));
@@ -1102,9 +1050,7 @@ function startOrder() {
   document.getElementById('pri-check').textContent = '';
   document.getElementById('notes').value = '';
   document.getElementById('btn-next3').disabled = true;
-  document.getElementById('pay-online').classList.add('sel');
-  document.getElementById('pay-offline').classList.remove('sel');
-  if (realtimeSub) { sb.removeChannel(realtimeSub); realtimeSub = null; }
+  stopOrderTracking();
   // Reset step dots
   for (let i = 1; i <= 4; i++) {
     const d = document.getElementById(`sd${i}`);

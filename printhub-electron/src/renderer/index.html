@@ -290,6 +290,11 @@ button{cursor:pointer;font-family:var(--font-b)}
     <div class="page-title">Print Queue</div>
     <div class="page-sub">New orders appear here. Review each job and click Print when ready.</div>
 
+    <!-- Pending-approval warning banner (hidden until shop is confirmed by Admin) -->
+    <div id="pending-approval-warn" class="no-printer-warn hidden">
+      ⏳ Pending Admin Confirmation — Your shop is hidden from customers until the Admin confirms it.
+    </div>
+
     <!-- No-printer warning banner (hidden by default) -->
     <div id="no-printer-warn" class="no-printer-warn hidden">
       ⚠️ No default printer selected — <button class="btn btn-warn" style="padding:3px 10px;font-size:11px;margin-left:4px" onclick="showPage('settings')">Go to Settings</button>
@@ -360,7 +365,7 @@ button{cursor:pointer;font-family:var(--font-b)}
 
     <div class="settings-section">
       <h4>About</h4>
-      <div class="setting-row"><label>App version</label><span style="color:var(--gray)">1.0.8</span></div>
+      <div class="setting-row"><label>App version</label><span style="color:var(--gray)" id="s-version">1.0.9</span></div>
       <div class="setting-row"><label>Platform</label><span style="color:var(--gray)" id="s-platform">—</span></div>
       <div class="setting-row">
         <label>Temp / log folder</label>
@@ -383,11 +388,15 @@ let defaultPrinter = null;
 
 // ─── Toast notifications ──────────────────────────────────────────────────────
 
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
 function toast(msg, type = 'inf') {
   const icons = { ok: '✓', err: '✕', inf: 'ℹ' };
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.innerHTML = `<span>${icons[type]}</span>${msg}`;
+  el.innerHTML = `<span>${icons[type]}</span>${escHtml(msg)}`;
   document.getElementById('toasts').appendChild(el);
   setTimeout(() => el.remove(), 4000);
 }
@@ -472,7 +481,8 @@ async function login() {
 }
 
 async function onLoggedIn(shop) {
-  document.getElementById('tb-shop').textContent = shop.name;
+  document.getElementById('tb-shop').textContent = shop.is_approved === false ? `${shop.name} (Pending Approval)` : shop.name;
+  document.getElementById('pending-approval-warn')?.classList.toggle('hidden', shop.is_approved !== false);
   document.getElementById('status-sel').value = shop.status;
   document.getElementById('page-login').style.display = 'none';
   document.getElementById('page-login').classList.remove('active');
@@ -543,30 +553,30 @@ function buildCard(job) {
 
   card.innerHTML = `
     <div class="qc-head">
-      <div class="qc-token">${job.token || '—'}</div>
+      <div class="qc-token">${escHtml(job.token || '—')}</div>
       <div class="qc-info">
-        <div class="qc-name">${job.isPriority ? '<span class="badge b-pri">PRIORITY</span>' : ''}${job.file_name}</div>
-        <div class="qc-customer">${job.customerName ? 'Customer: ' + job.customerName : 'Customer: —'}</div>
+        <div class="qc-name">${job.isPriority ? '<span class="badge b-pri">PRIORITY</span>' : ''}${escHtml(job.file_name)}</div>
+        <div class="qc-customer">${job.customerName ? 'Customer: ' + escHtml(job.customerName) : 'Customer: —'}</div>
         <div class="qc-grid">
-          <div>Uploaded<br><strong>${formatTime(job.uploadedAt)}</strong></div>
-          <div>Copies<br><strong>${copies}</strong></div>
-          <div>Paper<br><strong>${paper}</strong></div>
+          <div>Uploaded<br><strong>${escHtml(formatTime(job.uploadedAt))}</strong></div>
+          <div>Copies<br><strong>${escHtml(copies)}</strong></div>
+          <div>Paper<br><strong>${escHtml(paper)}</strong></div>
           <div>Color<br><strong>${labelColor(color)}</strong></div>
           <div>Duplex<br><strong>${labelDuplex(duplex)}</strong></div>
           <div>Orientation<br><strong>${labelOrient(orient)}</strong></div>
         </div>
       </div>
-      <span class="badge b-${job.state}">${job.state}</span>
+      <span class="badge b-${escHtml(job.state)}">${escHtml(job.state)}</span>
     </div>
     ${canEdit ? `
     <div class="qc-opts">
-      <input type="number" id="copies-${job.orderId}" min="1" max="99" value="${copies}" title="Copies"/>
-      <select id="paper-${job.orderId}"><option ${paper==='A4'?'selected':''}>A4</option><option ${paper==='A3'?'selected':''}>A3</option><option ${paper==='Letter'?'selected':''}>Letter</option><option ${paper==='Legal'?'selected':''}>Legal</option></select>
-      <select id="color-${job.orderId}"><option value="bw" ${color==='bw'?'selected':''}>B&amp;W</option><option value="colour" ${color==='colour'?'selected':''}>Colour</option></select>
-      <select id="duplex-${job.orderId}"><option value="single" ${duplex==='single'?'selected':''}>Single</option><option value="double" ${duplex==='double'?'selected':''}>Duplex</option></select>
-      <select id="orient-${job.orderId}"><option value="portrait" ${orient==='portrait'?'selected':''}>Portrait</option><option value="landscape" ${orient==='landscape'?'selected':''}>Landscape</option></select>
+      <input type="number" id="copies-${escHtml(job.orderId)}" min="1" max="99" value="${escHtml(copies)}" title="Copies"/>
+      <select id="paper-${escHtml(job.orderId)}"><option ${paper==='A4'?'selected':''}>A4</option><option ${paper==='A3'?'selected':''}>A3</option><option ${paper==='Letter'?'selected':''}>Letter</option><option ${paper==='Legal'?'selected':''}>Legal</option></select>
+      <select id="color-${escHtml(job.orderId)}"><option value="bw" ${color==='bw'?'selected':''}>B&amp;W</option><option value="colour" ${color==='colour'?'selected':''}>Colour</option></select>
+      <select id="duplex-${escHtml(job.orderId)}"><option value="single" ${duplex==='single'?'selected':''}>Single</option><option value="double" ${duplex==='double'?'selected':''}>Duplex</option></select>
+      <select id="orient-${escHtml(job.orderId)}"><option value="portrait" ${orient==='portrait'?'selected':''}>Portrait</option><option value="landscape" ${orient==='landscape'?'selected':''}>Landscape</option></select>
     </div>` : ''}
-    ${job.error ? `<div style="font-size:11px;color:var(--red);margin-bottom:8px">⚠ ${job.error}</div>` : ''}
+    ${job.error ? `<div style="font-size:11px;color:var(--red);margin-bottom:8px">⚠ ${escHtml(job.error)}</div>` : ''}
     <div class="qc-foot">
       <span class="qc-hint">Manual print only — you control every job</span>
       <div class="qc-acts">${renderCardActions(job)}</div>
@@ -670,7 +680,7 @@ async function populateModalPrinters() {
     const icon = p.icon || '🖨';
     const type = p.typeLabel || 'Local';
     const st = p.status === 'online' ? 'Ready' : (p.status === 'ready' ? 'Ready' : 'Offline');
-    return `<option value="${p.name}" ${isSelected ? 'selected' : ''}>${icon} ${p.displayName || p.name} · ${type} (${st})</option>`;
+    return `<option value="${escHtml(p.name)}" ${isSelected ? 'selected' : ''}>${icon} ${escHtml(p.displayName || p.name)} · ${escHtml(type)} (${st})</option>`;
   }).join('');
 }
 
@@ -742,15 +752,15 @@ function renderHistory() {
   }
   tbody.innerHTML = history.slice().reverse().map(j => `
     <tr>
-      <td><strong style="color:var(--blue);font-family:var(--font-h)">${j.token || '—'}</strong></td>
-      <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${j.file_name}">${j.file_name}</td>
-      <td>${j.customerName || '—'}</td>
-      <td style="color:var(--gray);font-size:11px">${j.copies}× · ${j.paperSize} · ${labelColor(j.colorMode)} · ${labelDuplex(j.sides)}</td>
-      <td><span class="badge b-${j.state}">${j.state}</span></td>
-      <td style="color:var(--gray)">${formatTime(j.uploadedAt)}</td>
+      <td><strong style="color:var(--blue);font-family:var(--font-h)">${escHtml(j.token || '—')}</strong></td>
+      <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(j.file_name)}">${escHtml(j.file_name)}</td>
+      <td>${escHtml(j.customerName || '—')}</td>
+      <td style="color:var(--gray);font-size:11px">${escHtml(j.copies)}× · ${escHtml(j.paperSize)} · ${labelColor(j.colorMode)} · ${labelDuplex(j.sides)}</td>
+      <td><span class="badge b-${escHtml(j.state)}">${escHtml(j.state)}</span></td>
+      <td style="color:var(--gray)">${escHtml(formatTime(j.uploadedAt))}</td>
       <td>
-        ${j.state === 'printed' || j.state === 'failed' ? `<button class="btn btn-warn" style="font-size:11px;padding:4px 10px" onclick="openPrintModal('${j.orderId}')">Reprint…</button>` : ''}
-        <button class="btn btn-err" style="font-size:11px;padding:4px 10px" onclick="deleteOrder('${j.orderId}')">Delete</button>
+        ${j.state === 'printed' || j.state === 'failed' ? `<button class="btn btn-warn" style="font-size:11px;padding:4px 10px" onclick="openPrintModal('${escHtml(j.orderId)}')">Reprint…</button>` : ''}
+        <button class="btn btn-err" style="font-size:11px;padding:4px 10px" onclick="deleteOrder('${escHtml(j.orderId)}')">Delete</button>
       </td>
     </tr>
   `).join('');
@@ -767,7 +777,7 @@ async function loadPrinters() {
     printers.map(p => {
       const icon = p.icon || '🖨';
       const type = p.typeLabel || 'Local';
-      return `<option value="${p.name}" ${p.name === defaultPrinter ? 'selected' : ''}>${icon} ${p.displayName || p.name} · ${type} (${p.status})</option>`;
+      return `<option value="${escHtml(p.name)}" ${p.name === defaultPrinter ? 'selected' : ''}>${icon} ${escHtml(p.displayName || p.name)} · ${escHtml(type)} (${escHtml(p.status)})</option>`;
     }).join('');
   updatePrinterStat();
   updateNoPrinterWarning();
@@ -811,6 +821,9 @@ async function loadSettings() {
   const s = await window.ph.getSettings();
   document.getElementById('s-notif').checked = s.notifications !== false;
   document.getElementById('s-platform').textContent = navigator.platform;
+  if (window.ph.getAppVersion) {
+    document.getElementById('s-version').textContent = await window.ph.getAppVersion();
+  }
   loadPrinters();
 }
 

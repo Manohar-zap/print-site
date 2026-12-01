@@ -10,6 +10,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE public.profiles (
   id          UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   name        TEXT NOT NULL,
+  email       TEXT UNIQUE,
   phone       TEXT,
   role        TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer','owner','admin')),
   created_at  TIMESTAMPTZ DEFAULT NOW()
@@ -24,6 +25,7 @@ CREATE TABLE public.shops (
   lat         FLOAT,
   lng         FLOAT,
   status      TEXT DEFAULT 'open' CHECK (status IN ('open','busy','paused','offline')),
+  is_approved BOOLEAN NOT NULL DEFAULT FALSE,
   auto_print  BOOLEAN DEFAULT TRUE,
   shop_code   TEXT UNIQUE NOT NULL,
   created_at  TIMESTAMPTZ DEFAULT NOW()
@@ -105,11 +107,26 @@ ALTER TABLE public.token_counters ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "profiles_self" ON public.profiles
   FOR ALL USING (auth.uid() = id);
 
--- shops: anyone can read, only owner can modify
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = (SELECT auth.uid())
+      AND role = 'admin'
+      AND lower(email) = 'zapmanuu7@gmail.com'
+  );
+$$;
+
+-- shops: approved shops are public; owners see their own pending shop; admin sees/modifies all
 CREATE POLICY "shops_read_all" ON public.shops
-  FOR SELECT USING (TRUE);
+  FOR SELECT USING (is_approved = true OR (SELECT auth.uid()) = owner_id OR public.is_admin());
 CREATE POLICY "shops_owner_modify" ON public.shops
-  FOR ALL USING (auth.uid() = owner_id);
+  FOR ALL USING ((SELECT auth.uid()) = owner_id OR public.is_admin())
+  WITH CHECK ((SELECT auth.uid()) = owner_id OR public.is_admin());
 
 -- orders: anyone can INSERT (anonymous ordering, no login required)
 CREATE POLICY "orders_insert_anon" ON public.orders
@@ -119,12 +136,12 @@ CREATE POLICY "orders_insert_anon" ON public.orders
 CREATE POLICY "orders_read_by_token" ON public.orders
   FOR SELECT USING (TRUE);
 
--- orders: owner of shop can update order status
+-- orders: owner of shop or admin can update order status
 CREATE POLICY "orders_owner_update" ON public.orders
   FOR UPDATE USING (
-    auth.uid() IN (
+    (SELECT auth.uid()) IN (
       SELECT owner_id FROM public.shops WHERE id = orders.shop_id
-    )
+    ) OR public.is_admin()
   );
 
 -- print_jobs: shop owner only
@@ -190,15 +207,52 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
-  INSERT INTO public.profiles (id, name, role)
+  INSERT INTO public.profiles (id, name, email, role)
   VALUES (
     NEW.id,
-    COALESCE(NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'role', 'customer')
-  );
+    COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
+    lower(NEW.email),
+    CASE
+      WHEN lower(NEW.email) = 'zapmanuu7@gmail.com' THEN 'admin'
+      WHEN NEW.raw_user_meta_data->>'role' = 'owner' THEN 'owner'
+      ELSE 'customer'
+    END
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    email = EXCLUDED.email,
+    name = COALESCE(public.profiles.name, EXCLUDED.name);
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+CREATE OR REPLACE FUNCTION public.enforce_shop_approval_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NOT public.is_admin() THEN
+      NEW.is_approved := false;
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.is_approved IS DISTINCT FROM OLD.is_approved AND NOT public.is_admin() THEN
+      RAISE EXCEPTION 'Only admin can confirm or revoke shop approval';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_enforce_shop_approval_rules
+  BEFORE INSERT OR UPDATE ON public.shops
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_shop_approval_rules();
 
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users

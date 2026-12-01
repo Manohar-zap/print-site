@@ -24,6 +24,7 @@ const {
   dialog,
 } = require('electron');
 const path   = require('path');
+const fs     = require('fs');
 const http   = require('http');
 const Store  = require('electron-store');
 const { createClient } = require('@supabase/supabase-js');
@@ -103,7 +104,12 @@ function createWindow() {
     const appUrl = mainWindow.webContents.getURL();
     if (url !== appUrl) {
       e.preventDefault();
-      shell.openExternal(url);
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          shell.openExternal(url);
+        }
+      } catch {}
     }
   });
 
@@ -198,6 +204,13 @@ function subscribeToShop(shopId) {
         printQueue.add(payload.new);
       }
     })
+    .on('postgres_changes', {
+      event: 'UPDATE', schema: 'public', table: 'shops',
+      filter: `id=eq.${shopId}`,
+    }, (payload) => {
+      currentShop = payload.new;
+      mainWindow?.webContents.send('shop-loaded', currentShop);
+    })
     .subscribe((status) => {
       console.log('[realtime] status:', status);
       mainWindow?.webContents.send('realtime-status', status);
@@ -217,9 +230,6 @@ async function trackShopPresence(shop) {
     // When the app is actively running, mark shop as open in database
     await sb.from('shops').update({ status: 'open' }).eq('id', shop.id);
     shop.status = 'open';
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('shop-loaded', shop);
-    }
   } catch (err) {
     console.warn('[presence] Failed to update shop status to open:', err.message);
   }
@@ -328,13 +338,14 @@ function clearSession() {
  */
 async function onAuthenticated(user) {
   if (user.email?.toLowerCase() === 'zapmanuu7@gmail.com') {
-    await sb.from('profiles').upsert({
-      id: user.id,
-      email: user.email.toLowerCase(),
-      role: 'admin',
-      name: user.user_metadata?.full_name || 'Admin',
-      updated_at: new Date().toISOString()
-    }).catch(() => {});
+    try {
+      await sb.from('profiles').upsert({
+        id: user.id,
+        email: user.email.toLowerCase(),
+        role: 'admin',
+        name: user.user_metadata?.full_name || 'Admin'
+      });
+    } catch {}
   }
 
   let { data: shop, error: shopErr } = await sb
@@ -343,18 +354,30 @@ async function onAuthenticated(user) {
     .eq('owner_id', user.id)
     .maybeSingle();
 
+  if (shopErr) {
+    console.warn('[auth] Shop lookup error:', shopErr.message);
+  }
+
   if (!shop) {
     console.warn('[auth] No shop found for user:', user.email, '— creating default shop');
     const defaultName = (user.user_metadata?.full_name || user.email?.split('@')[0] || 'My') + ' Print Shop';
-    const { data: newShop } = await sb
+    const defaultCode = 'SHOP-' + (user.id || '').replace(/-/g, '').slice(0, 6).toUpperCase();
+    const { data: newShop, error: insertErr } = await sb
       .from('shops')
       .insert({
         owner_id: user.id,
         name: defaultName,
+        address: 'Address not set',
+        shop_code: defaultCode,
         status: 'open',
+        is_approved: false,
       })
       .select()
       .maybeSingle();
+
+    if (insertErr) {
+      console.error('[auth] Default shop creation error:', insertErr.message);
+    }
 
     if (newShop) {
       shop = newShop;
@@ -395,12 +418,30 @@ ipcMain.handle('auth:login', async (_, { email, password }) => {
 });
 
 let authBridgeServer = null;
+let authCallbackServer = null;
 
 function stopAuthBridge() {
   if (authBridgeServer) {
     try { authBridgeServer.close(); } catch {}
     authBridgeServer = null;
   }
+  if (authCallbackServer) {
+    try { authCallbackServer.close(); } catch {}
+    authCallbackServer = null;
+  }
+}
+
+function getCallbackHtml() {
+  const candidates = [
+    path.join(__dirname, 'desktop-callback.html'),
+    path.join(__dirname, '../printhub-user/desktop-callback.html'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return fs.readFileSync(p, 'utf8');
+    }
+  }
+  return '<!doctype html><html><body style="background:#0a0a0a;color:#fff;font-family:sans-serif;text-align:center;padding:40px"><h2>Connecting to PrintHub Desktop...</h2><script>(async()=>{const h=new URLSearchParams(location.hash.slice(1)),q=new URLSearchParams(location.search);const access_token=h.get("access_token")||q.get("access_token"),refresh_token=h.get("refresh_token")||q.get("refresh_token"),code=q.get("code");if((access_token&&refresh_token)||code){await fetch("http://127.0.0.1:45678/auth-bridge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(code?{code}:{access_token,refresh_token})});document.body.innerHTML="<h2>Signed in! Return to PrintHub Desktop.</h2>";}})();</script></body></html>';
 }
 
 ipcMain.handle('auth:google', async () => {
@@ -429,6 +470,41 @@ ipcMain.handle('auth:google', async () => {
 
     return new Promise((resolve) => {
       let resolved = false;
+      const timeoutHandle = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          stopAuthBridge();
+          resolve({ ok: false, error: 'Google sign-in timed out. Please try again or use Email login.' });
+        }
+      }, 180000);
+
+      const finish = (result) => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timeoutHandle);
+        stopAuthBridge();
+        resolve(result);
+      };
+
+      // Serve desktop-callback.html on port 3000 if no local dev server is running
+      authCallbackServer = http.createServer((req, res) => {
+        const reqPath = (req.url || '/').split('?')[0];
+        if (reqPath === '/desktop-callback.html' || reqPath === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(getCallbackHtml());
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      authCallbackServer.on('error', (err) => {
+        // EADDRINUSE means a local dev server is already serving localhost:3000
+        if (err.code !== 'EADDRINUSE') {
+          console.warn('[auth-callback] Server warning:', err.message);
+        }
+        authCallbackServer = null;
+      });
+      authCallbackServer.listen(3000, '127.0.0.1');
 
       authBridgeServer = http.createServer((req, res) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -444,7 +520,10 @@ ipcMain.handle('auth:google', async () => {
         const parsedUrl = new URL(req.url, 'http://127.0.0.1:45678');
         if (parsedUrl.pathname === '/auth-bridge') {
           let body = '';
-          req.on('data', chunk => { body += chunk; });
+          req.on('data', chunk => {
+            body += chunk;
+            if (body.length > 16384) req.destroy();
+          });
           req.on('end', async () => {
             try {
               let payload = {};
@@ -454,30 +533,35 @@ ipcMain.handle('auth:google', async () => {
                 payload = {
                   access_token: parsedUrl.searchParams.get('access_token'),
                   refresh_token: parsedUrl.searchParams.get('refresh_token'),
+                  code: parsedUrl.searchParams.get('code'),
                 };
               }
 
-              if (payload.access_token && payload.refresh_token) {
+              const hasTokens = typeof payload.access_token === 'string' && payload.access_token.length > 0
+                && typeof payload.refresh_token === 'string' && payload.refresh_token.length > 0;
+              const hasCode = typeof payload.code === 'string' && payload.code.length > 0;
+
+              if (hasTokens || hasCode) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: true }));
 
                 if (!resolved) {
-                  resolved = true;
-                  stopAuthBridge();
+                  const authResult = payload.code
+                    ? await sb.auth.exchangeCodeForSession(payload.code)
+                    : await sb.auth.setSession({
+                        access_token: payload.access_token,
+                        refresh_token: payload.refresh_token,
+                      });
 
-                  const { data, error } = await sb.auth.setSession({
-                    access_token: payload.access_token,
-                    refresh_token: payload.refresh_token,
-                  });
-
+                  const { data, error } = authResult;
                   if (error || !data?.session) {
-                    return resolve({ ok: false, error: error?.message || 'Failed to establish session' });
+                    return finish({ ok: false, error: error?.message || 'Failed to establish session' });
                   }
 
                   saveSession(data.session);
                   const shop = await onAuthenticated(data.user);
                   if (!shop) {
-                    return resolve({ ok: false, error: 'Signed in, but no shop is linked to this account.' });
+                    return finish({ ok: false, error: 'Signed in, but no shop is linked to this account.' });
                   }
 
                   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -485,7 +569,7 @@ ipcMain.handle('auth:google', async () => {
                     mainWindow.focus();
                   }
 
-                  return resolve({ ok: true, shop, user: { id: data.user.id, email: data.user.email } });
+                  return finish({ ok: true, shop, user: { id: data.user.id, email: data.user.email } });
                 }
               } else {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -503,21 +587,16 @@ ipcMain.handle('auth:google', async () => {
         res.end();
       });
 
+      authBridgeServer.on('error', (err) => {
+        finish({ ok: false, error: `Auth bridge failed to listen: ${err.message}` });
+      });
+
       authBridgeServer.listen(45678, '127.0.0.1', () => {
         console.log('[auth-bridge] Listening for browser callback on http://127.0.0.1:45678/auth-bridge');
       });
 
       // Open the user's real default browser (Chrome, Edge, etc.)
       shell.openExternal(authData.url);
-
-      // Timeout after 3 minutes if user didn't complete login
-      setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          stopAuthBridge();
-          resolve({ ok: false, error: 'Google sign-in timed out. Please try again or use Email login.' });
-        }
-      }, 180000);
     });
   } catch (err) {
     return { ok: false, error: err.message };
@@ -611,6 +690,7 @@ ipcMain.handle('settings:save', (_, s) => {
   return { ok: true };
 });
 ipcMain.handle('logs:open', () => shell.openPath(app.getPath('userData')));
+ipcMain.handle('app:version', () => app.getVersion());
 
 // ── IPC: Shop ─────────────────────────────────────────────────────────────────
 
@@ -716,9 +796,22 @@ app.whenReady().then(async () => {
 // Keep app alive when all windows close (tray app)
 app.on('window-all-closed', () => {});
 
-app.on('before-quit', async (event) => {
+let isReleasingOnQuit = false;
+app.on('before-quit', (event) => {
+  if (isReleasingOnQuit) return;
   app.isQuiting = true;
-  await releaseShopPresence();
+  if (currentShop && sb) {
+    event.preventDefault();
+    isReleasingOnQuit = true;
+    releaseShopPresence()
+      .catch(() => {})
+      .finally(() => {
+        if (realtimeChannel) sb?.removeChannel(realtimeChannel);
+        printerService?.destroy();
+        app.quit();
+      });
+    return;
+  }
   if (realtimeChannel) sb?.removeChannel(realtimeChannel);
   printerService?.destroy();
 });

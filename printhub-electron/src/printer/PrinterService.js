@@ -149,7 +149,13 @@ class PrinterService {
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
+        sandbox: true,
+        allowRunningInsecureContent: false,
       },
+    });
+    this._printWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    this._printWindow.webContents.on("will-navigate", (e, url) => {
+      if (!url.startsWith("file://")) e.preventDefault();
     });
 
     return this._printWindow;
@@ -352,7 +358,13 @@ class PrinterService {
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
+        sandbox: true,
+        allowRunningInsecureContent: false,
       },
+    });
+    previewWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    previewWin.webContents.on("will-navigate", (e, url) => {
+      if (!url.startsWith("file://")) e.preventDefault();
     });
 
     await previewWin.loadURL(pathToFileURL(path.resolve(filePath)).href);

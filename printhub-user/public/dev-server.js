@@ -29,13 +29,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Parse path and strip query strings / hash
-  let reqPath = decodeURI(req.url.split('?')[0]);
+  let reqPath = '/';
+  try { reqPath = decodeURIComponent(req.url.split('?')[0]); } catch {}
   if (reqPath === '/' || reqPath === '') {
     reqPath = '/index.html';
   }
 
-  let filePath = path.join(ROOT, reqPath);
+  const rootDir = path.resolve(ROOT);
+  let filePath = path.resolve(rootDir, reqPath.replace(/^\/+/, ''));
+  if (!filePath.startsWith(rootDir + path.sep) && filePath !== rootDir) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('403 Forbidden');
+    return;
+  }
 
   // If file doesn't exist, try appending .html
   if (!fs.existsSync(filePath) && fs.existsSync(filePath + '.html')) {

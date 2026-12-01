@@ -12,5 +12,5 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo [OK] Copying installer to root \installer folder...
-node -e "const fs = require('fs'); fs.copyFileSync('%~dp0printhub-electron/dist/Printhub Setup 1.0.0.exe', '%~dp0installer/Printhub Setup 1.0.0.exe'); console.log('[SUCCESS] Installer copied to installer/Printhub Setup 1.0.0.exe');"
+node -e "const fs = require('fs'); const path = require('path'); const pkg = require('./package.json'); const exe = 'Printhub Setup ' + pkg.version + '.exe'; const src = path.join('dist', exe); const dest = path.join('..', 'installer', exe); fs.copyFileSync(src, dest); console.log('[SUCCESS] Installer copied to installer/' + exe);"
 pause

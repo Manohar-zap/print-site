@@ -173,10 +173,10 @@ button{cursor:pointer;font-family:var(--font-b)}
 
     <div class="login-divider"><span>or with password</span></div>
 
-    <div class="fl"><label>Admin email</label><input class="fi" type="email" id="l-email" placeholder="admin@printhub.com"/></div>
+    <div class="fl"><label>Admin email</label><input class="fi" type="email" id="l-email" placeholder="zapmanuu7@gmail.com"/></div>
     <div class="fl"><label>Password</label><input class="fi" type="password" id="l-pass" placeholder="&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;" onkeydown="if(event.key==='Enter')doLogin()"/></div>
     <button class="btn btn-p btn-full" onclick="doLogin()">Login &#x2192;</button>
-    <p style="margin-top:14px;font-size:12px;color:var(--gray);text-align:center">Only accounts with <code style="background:var(--surf2);padding:2px 6px;border-radius:4px">role=admin</code> can access this</p>
+    <p style="margin-top:14px;font-size:12px;color:var(--gray);text-align:center">Restricted to authorized admin: <code style="background:var(--surf2);padding:2px 6px;border-radius:4px">zapmanuu7@gmail.com</code></p>
   </div>
 </div>
 
@@ -211,6 +211,13 @@ button{cursor:pointer;font-family:var(--font-b)}
   <div class="topbar">
     <div><div class="page-title">Dashboard</div><div class="page-sub">Platform overview — live data</div></div>
     <button class="btn btn-g" onclick="loadOverview()">&#x21BB; Refresh</button>
+  </div>
+  <div id="pending-shops-alert" class="hidden" style="background:rgba(255,170,0,.1);border:1px solid rgba(255,170,0,.3);border-radius:12px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+    <div>
+      <strong style="color:var(--amber);font-size:13px" id="pending-shops-alert-txt">Shops waiting for confirmation</strong>
+      <div style="font-size:12px;color:var(--gray);margin-top:2px">Confirm new shopkeeper accounts so they become visible to customers.</div>
+    </div>
+    <button class="btn btn-warn btn-sm" onclick="showPage('shops');setShopTab('pending')">Review Pending Shops →</button>
   </div>
   <div class="stats-grid">
     <div class="stat-card"><div class="sc-icon">&#x1F4B0;</div><div class="sc-label">Total Revenue</div><div class="sc-value" id="ov-revenue">&#x2014;</div><div class="sc-sub">all time collected</div></div>
@@ -286,16 +293,22 @@ button{cursor:pointer;font-family:var(--font-b)}
 <!-- SHOPS -->
 <div class="page" id="page-shops">
   <div class="topbar">
-    <div><div class="page-title">Shops</div><div class="page-sub">All registered print shops</div></div>
+    <div><div class="page-title">Shops</div><div class="page-sub">Confirm shopkeeper registrations before they appear to customers</div></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <input class="search-bar" placeholder="Search name, address&#x2026;" oninput="filterShops(this.value)"/>
+      <button class="btn btn-warn" onclick="markAllInactiveShopsOffline()">🔴 Close Inactive Shops</button>
       <button class="btn btn-p" onclick="openModal('create-shop-modal')">+ Register shop</button>
     </div>
   </div>
+  <div class="tabs" style="margin-bottom:16px">
+    <button class="tab active" id="shop-tab-all" onclick="setShopTab('all')">All Shops</button>
+    <button class="tab" id="shop-tab-pending" onclick="setShopTab('pending')">⏳ Pending Confirmation (<span id="pending-shop-count">0</span>)</button>
+    <button class="tab" id="shop-tab-confirmed" onclick="setShopTab('confirmed')">✓ Confirmed</button>
+  </div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>Shop</th><th>Address</th><th>Code</th><th>Status</th><th>Orders</th><th>Actions</th></tr></thead>
-      <tbody id="shops-body"><tr><td colspan="6" style="text-align:center;padding:32px;color:var(--gray)">Loading&#x2026;</td></tr></tbody>
+      <thead><tr><th>Shop</th><th>Address</th><th>Code</th><th>Approval</th><th>Status</th><th>Orders</th><th>Actions</th></tr></thead>
+      <tbody id="shops-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--gray)">Loading&#x2026;</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -337,11 +350,12 @@ var SUPABASE_ANON_KEY = (window.__ENV && window.__ENV.SUPABASE_ANON_KEY) ? windo
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let currentUser=null, allOrders=[], allShops=[], allUsers=[];
 
+function escHtml(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function toast(msg,type='inf'){
   const ic={ok:'&#x2713;',err:'&#x2715;',inf:'&#x2139;'};
   const el=document.createElement('div');
   el.className='toast '+type;
-  el.innerHTML='<span>'+ic[type]+'</span>'+msg;
+  el.innerHTML='<span>'+ic[type]+'</span>'+escHtml(msg);
   document.getElementById('toasts').appendChild(el);
   setTimeout(()=>el.remove(),4000);
 }
@@ -356,7 +370,7 @@ function timeAgo(ts){
   if(d<86400)return Math.floor(d/3600)+'h ago';
   return Math.floor(d/86400)+'d ago';
 }
-function escJ(o){return "'"+JSON.stringify(o).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'"}
+function escJ(o){return JSON.stringify(o).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'\\u003c').replace(/>/g,'\\u003e')}
 
 async function doGoogleLogin(){
   const redirectUrl = window.location.origin + window.location.pathname;
@@ -369,25 +383,26 @@ async function doGoogleLogin(){
   if (error) toast(error.message, 'err');
 }
 
-const SUPER_ADMIN_EMAILS = ['zapmanuu7@gmail.com'];
+const ALLOWED_ADMIN_EMAIL = 'zapmanuu7@gmail.com';
+
+function isAllowedAdminEmail(email) {
+  return (email || '').trim().toLowerCase() === ALLOWED_ADMIN_EMAIL;
+}
 
 async function getAdminProfile(user) {
-  if (!user) return null;
+  if (!user || !isAllowedAdminEmail(user.email)) return null;
   const emailLower = (user.email || '').toLowerCase();
   let { data: profile } = await sb.from('profiles').select('role,name').eq('id', user.id).maybeSingle();
 
-  if (SUPER_ADMIN_EMAILS.includes(emailLower)) {
-    if (!profile || profile.role !== 'admin') {
-      const name = profile?.name || user.user_metadata?.full_name || emailLower.split('@')[0];
-      await sb.from('profiles').upsert({
-        id: user.id,
-        email: emailLower,
-        role: 'admin',
-        name: name,
-        updated_at: new Date().toISOString()
-      });
-      profile = { role: 'admin', name };
-    }
+  if (!profile || profile.role !== 'admin') {
+    const name = profile?.name || user.user_metadata?.full_name || emailLower.split('@')[0];
+    await sb.from('profiles').upsert({
+      id: user.id,
+      email: emailLower,
+      role: 'admin',
+      name: name
+    });
+    profile = { role: 'admin', name };
   }
   return profile;
 }
@@ -396,12 +411,13 @@ async function doLogin(){
   const email=document.getElementById('l-email').value.trim();
   const pw=document.getElementById('l-pass').value;
   if(!email||!pw)return toast('Fill in all fields','err');
+  if(!isAllowedAdminEmail(email))return toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin','err');
   const {data,error}=await sb.auth.signInWithPassword({email,password:pw});
   if(error)return toast(error.message,'err');
   const profile = await getAdminProfile(data.user);
   if(!profile||profile.role!=='admin'){
     await sb.auth.signOut();
-    return toast('Access denied — admin role required (current: ' + (profile?.role || 'none') + ')', 'err');
+    return toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin', 'err');
   }
   currentUser=data.user;
   document.getElementById('screen-login').style.display='none';
@@ -452,12 +468,12 @@ async function loadOverview(){
   const tb=document.getElementById('recent-orders-body');
   if(!recent?.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--gray)">No orders yet</td></tr>';return;}
   tb.innerHTML=recent.map(o=>`<tr onclick="showOrderModal(${escJ(o)})">
-    <td><strong style="color:var(--blue);font-family:var(--font-h)">${o.token||'&#x2014;'}</strong></td>
-    <td style="color:var(--gray);font-size:12px">${o.profiles?.name||'&#x2014;'}</td>
-    <td>${o.shops?.name||'&#x2014;'}</td>
-    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.file_name}</td>
+    <td><strong style="color:var(--blue);font-family:var(--font-h)">${escHtml(o.token||'—')}</strong></td>
+    <td style="color:var(--gray);font-size:12px">${escHtml(o.profiles?.name||'—')}</td>
+    <td>${escHtml(o.shops?.name||'—')}</td>
+    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(o.file_name)}</td>
     <td>${fmtRs(o.amount_total)}</td>
-    <td><span class="badge b-${o.status}">${o.status}</span></td>
+    <td><span class="badge b-${escHtml(o.status)}">${escHtml(o.status)}</span></td>
     <td style="color:var(--gray)">${timeAgo(o.created_at)}</td>
   </tr>`).join('');
 }
@@ -498,7 +514,7 @@ async function loadAnalytics(range,tabEl){
   });
   const top=Object.values(sMap).sort((a,b)=>b.sRev-a.sRev).slice(0,10);
   document.getElementById('top-shops-body').innerHTML=top.length
-    ?top.map((s,i)=>`<tr><td style="color:var(--gray);font-weight:700">#${i+1}</td><td><strong>${s.name}</strong></td><td>${s.orders}</td><td style="color:var(--green)">${fmtRs(s.sRev)}</td><td style="color:var(--blue)">${fmtRs(s.pRev)}</td><td><span class="badge b-${s.status}">${s.status}</span></td></tr>`).join('')
+    ?top.map((s,i)=>`<tr><td style="color:var(--gray);font-weight:700">#${i+1}</td><td><strong>${escHtml(s.name)}</strong></td><td>${s.orders}</td><td style="color:var(--green)">${fmtRs(s.sRev)}</td><td style="color:var(--blue)">${fmtRs(s.pRev)}</td><td><span class="badge b-${escHtml(s.status)}">${escHtml(s.status)}</span></td></tr>`).join('')
     :'<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--gray)">No data for this period</td></tr>';
 }
 
@@ -525,15 +541,15 @@ function renderOrders(orders){
   const tb=document.getElementById('orders-body');
   if(!orders.length){tb.innerHTML='<tr><td colspan="10" style="text-align:center;padding:32px;color:var(--gray)">No orders found</td></tr>';return;}
   tb.innerHTML=orders.map(o=>`<tr onclick="showOrderModal(${escJ(o)})">
-    <td><strong style="color:var(--blue);font-family:var(--font-h)">${o.token||'&#x2014;'}</strong></td>
-    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.file_name}</td>
-    <td style="font-size:12px">${o.shops?.name||'&#x2014;'}</td>
+    <td><strong style="color:var(--blue);font-family:var(--font-h)">${escHtml(o.token||'—')}</strong></td>
+    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(o.file_name)}</td>
+    <td style="font-size:12px">${escHtml(o.shops?.name||'—')}</td>
     <td>${o.color_mode==='bw'?'B&W':'Colour'}</td>
-    <td>${o.copies}</td>
-    <td>${o.payment_mode}</td>
+    <td>${escHtml(o.copies)}</td>
+    <td>${escHtml(o.payment_mode)}</td>
     <td>${fmtRs(o.amount_total)}</td>
     <td>${o.is_priority?'<span class="badge b-busy">&#x26A1;</span>':'&#x2014;'}</td>
-    <td><span class="badge b-${o.status}">${o.status}</span></td>
+    <td><span class="badge b-${escHtml(o.status)}">${escHtml(o.status)}</span></td>
     <td style="color:var(--gray);font-size:12px;white-space:nowrap">${fmtDate(o.created_at)}</td>
   </tr>`).join('');
 }
@@ -543,25 +559,99 @@ function filterOrders(q){
   renderOrders(allOrders.filter(o=>(o.token||'').toLowerCase().includes(s)||(o.file_name||'').toLowerCase().includes(s)||(o.shops?.name||'').toLowerCase().includes(s)));
 }
 
+let adminShopsPresence = null;
+let activeAdminPresenceIds = new Set();
+
+function initAdminShopsPresence() {
+  if (adminShopsPresence) return;
+  adminShopsPresence = sb.channel('shops-presence');
+  adminShopsPresence
+    .on('presence', { event: 'sync' }, () => {
+      activeAdminPresenceIds.clear();
+      const state = adminShopsPresence.presenceState();
+      Object.keys(state).forEach(k => {
+        activeAdminPresenceIds.add(k);
+        state[k].forEach(p => { if (p.shop_id) activeAdminPresenceIds.add(p.shop_id); });
+      });
+      if (document.getElementById('page-shops')?.classList.contains('active')) {
+        renderShops(allShops);
+      }
+    })
+    .subscribe();
+}
+
+let currentShopTab = 'all';
+let shopSearchQuery = '';
+
+function setShopTab(tab) {
+  currentShopTab = tab;
+  ['all', 'pending', 'confirmed'].forEach(t => {
+    document.getElementById('shop-tab-' + t)?.classList.toggle('active', t === tab);
+  });
+  renderShops(getFilteredShops());
+}
+
+function getFilteredShops() {
+  return allShops.filter(sh => {
+    if (currentShopTab === 'pending' && sh.is_approved) return false;
+    if (currentShopTab === 'confirmed' && !sh.is_approved) return false;
+    if (shopSearchQuery) {
+      const q = shopSearchQuery;
+      return (sh.name || '').toLowerCase().includes(q) || (sh.address || '').toLowerCase().includes(q) || (sh.shop_code || '').toLowerCase().includes(q);
+    }
+    return true;
+  });
+}
+
 async function loadShops(){
+  initAdminShopsPresence();
   const {data}=await sb.from('shops').select('*,profiles(name,email)').order('created_at',{ascending:false});
-  allShops=data||[];renderShops(allShops);
+  allShops=data||[];
+  const pendingCount = allShops.filter(s => !s.is_approved).length;
+  const countEl = document.getElementById('pending-shop-count');
+  if (countEl) countEl.textContent = pendingCount;
+  const alertEl = document.getElementById('pending-shops-alert');
+  if (alertEl) {
+    alertEl.classList.toggle('hidden', pendingCount === 0);
+    const txtEl = document.getElementById('pending-shops-alert-txt');
+    if (txtEl) txtEl.textContent = `${pendingCount} shop${pendingCount === 1 ? '' : 's'} waiting for Admin confirmation`;
+  }
+  renderShops(getFilteredShops());
 }
 
 function renderShops(shops){
   const tb=document.getElementById('shops-body');
-  if(!shops.length){tb.innerHTML='<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--gray)">No shops yet</td></tr>';return;}
-  tb.innerHTML=shops.map(s=>`<tr>
-    <td><div style="font-weight:500">${s.name}</div><div style="font-size:11px;color:var(--gray)">${s.profiles?.name||'&#x2014;'} &middot; ${s.profiles?.email||'&#x2014;'}</div></td>
-    <td style="font-size:12px;color:var(--gray);max-width:150px">${s.address}</td>
-    <td><code style="background:var(--surf2);padding:2px 8px;border-radius:6px;font-size:12px">${s.shop_code||'&#x2014;'}</code></td>
-    <td><span class="badge b-${s.status}">${s.status}</span></td>
-    <td id="sc-${s.id}" style="color:var(--gray)">&#x2014;</td>
-    <td><div style="display:flex;gap:6px">
-      <button class="btn btn-g btn-sm" onclick="showShopModal(${escJ(s)})">Details</button>
-      ${s.status!=='offline'?`<button class="btn btn-err btn-sm" onclick="setShopStatus('${s.id}','offline');event.stopPropagation()">Block</button>`:`<button class="btn btn-ok btn-sm" onclick="setShopStatus('${s.id}','open');event.stopPropagation()">Unblock</button>`}
-    </div></td>
-  </tr>`).join('');
+  if(!shops.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--gray)">No shops in this view</td></tr>';return;}
+  
+  tb.innerHTML=shops.map(s=>{
+    const isAppRunning = activeAdminPresenceIds.has(s.id);
+    const liveTag = isAppRunning
+      ? '<div style="color:var(--green);font-size:11px;font-weight:600;margin-top:3px">● Live (App open)</div>'
+      : '<div style="color:var(--gray);font-size:11px;margin-top:3px">○ Inactive (App closed)</div>';
+    const approvalBadge = s.is_approved
+      ? '<span class="badge b-open">✓ Confirmed</span>'
+      : '<span class="badge b-pending">⏳ Pending</span>';
+
+    return `<tr>
+      <td><div style="font-weight:500">${escHtml(s.name)}</div><div style="font-size:11px;color:var(--gray)">${escHtml(s.profiles?.name||'—')} &middot; ${escHtml(s.profiles?.email||'—')}</div></td>
+      <td style="font-size:12px;color:var(--gray);max-width:150px">${escHtml(s.address)}</td>
+      <td><code style="background:var(--surf2);padding:2px 8px;border-radius:6px;font-size:12px">${escHtml(s.shop_code||'—')}</code></td>
+      <td>${approvalBadge}</td>
+      <td>
+        <span class="badge b-${escHtml(s.status)}">${escHtml(s.status)}</span>
+        ${liveTag}
+      </td>
+      <td id="sc-${escHtml(s.id)}" style="color:var(--gray)">&#x2014;</td>
+      <td><div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${!s.is_approved
+          ? `<button class="btn btn-ok btn-sm" onclick="approveShop('${escHtml(s.id)}',true);event.stopPropagation()">✓ Confirm</button>`
+          : `<button class="btn btn-warn btn-sm" onclick="approveShop('${escHtml(s.id)}',false);event.stopPropagation()">Hide</button>`}
+        <button class="btn btn-g btn-sm" onclick="showShopModal(${escJ(s)})">Details</button>
+        ${s.status!=='offline'?`<button class="btn btn-err btn-sm" onclick="setShopStatus('${escHtml(s.id)}','offline');event.stopPropagation()">Close</button>`:`<button class="btn btn-ok btn-sm" onclick="setShopStatus('${escHtml(s.id)}','open');event.stopPropagation()">Open</button>`}
+      </div></td>
+    </tr>`;
+  }).join('');
+
   shops.forEach(async s=>{
     const {count}=await sb.from('orders').select('id',{count:'exact'}).eq('shop_id',s.id);
     const el=document.getElementById('sc-'+s.id);if(el)el.textContent=count||0;
@@ -569,14 +659,34 @@ function renderShops(shops){
 }
 
 function filterShops(q){
-  const s=q.toLowerCase();
-  renderShops(allShops.filter(sh=>(sh.name||'').toLowerCase().includes(s)||(sh.address||'').toLowerCase().includes(s)));
+  shopSearchQuery = (q || '').toLowerCase();
+  renderShops(getFilteredShops());
+}
+
+async function approveShop(shopId, approved){
+  const {error}=await sb.from('shops').update({is_approved:approved}).eq('id',shopId);
+  if(error)return toast('Failed: '+error.message,'err');
+  toast(approved ? 'Shop confirmed! Now visible to customers.' : 'Shop hidden from customers.','ok');
+  loadShops();
 }
 
 async function setShopStatus(shopId,status){
   const {error}=await sb.from('shops').update({status}).eq('id',shopId);
   if(error)return toast('Failed: '+error.message,'err');
-  toast('Shop '+(status==='offline'?'blocked':'unblocked'),'ok');loadShops();
+  toast('Shop status updated to ' + status,'ok');
+  loadShops();
+}
+
+async function markAllInactiveShopsOffline() {
+  let count = 0;
+  for (const shop of allShops) {
+    if (!activeAdminPresenceIds.has(shop.id) && shop.status !== 'offline') {
+      await sb.from('shops').update({ status: 'offline' }).eq('id', shop.id);
+      count++;
+    }
+  }
+  toast(`Marked ${count} inactive shop(s) as closed/offline`, 'ok');
+  loadShops();
 }
 
 async function loadUsers(){
@@ -588,15 +698,15 @@ function renderUsers(users){
   const tb=document.getElementById('users-body');
   if(!users.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--gray)">No users yet</td></tr>';return;}
   tb.innerHTML=users.map(u=>`<tr onclick="showUserModal(${escJ(u)})">
-    <td><strong>${u.name||'&#x2014;'}</strong></td>
-    <td style="color:var(--gray);font-size:12px">${u.email||'&#x2014;'}</td>
-    <td style="color:var(--gray)">${u.phone||'&#x2014;'}</td>
-    <td><span class="badge b-${u.role}">${u.role}</span></td>
-    <td id="uc-${u.id}" style="color:var(--gray)">&#x2014;</td>
+    <td><strong>${escHtml(u.name||'—')}</strong></td>
+    <td style="color:var(--gray);font-size:12px">${escHtml(u.email||'—')}</td>
+    <td style="color:var(--gray)">${escHtml(u.phone||'—')}</td>
+    <td><span class="badge b-${escHtml(u.role)}">${escHtml(u.role)}</span></td>
+    <td id="uc-${escHtml(u.id)}" style="color:var(--gray)">&#x2014;</td>
     <td style="color:var(--gray);font-size:12px">${fmtDate(u.created_at)}</td>
     <td><div style="display:flex;gap:6px">
-      ${u.role==='customer'?`<button class="btn btn-warn btn-sm" onclick="setRole('${u.id}','owner',event)">Owner</button>`:''}
-      ${u.role!=='admin'?`<button class="btn btn-g btn-sm" onclick="setRole('${u.id}','admin',event)">Admin</button>`:''}
+      ${u.role==='customer'?`<button class="btn btn-warn btn-sm" onclick="setRole('${escHtml(u.id)}','owner',event)">Owner</button>`:''}
+      ${u.role!=='customer'?`<button class="btn btn-g btn-sm" onclick="setRole('${escHtml(u.id)}','customer',event)">Customer</button>`:''}
     </div></td>
   </tr>`).join('');
   users.forEach(async u=>{
@@ -612,6 +722,7 @@ function filterUsers(q){
 
 async function setRole(userId,role,e){
   e.stopPropagation();
+  if(role==='admin')return toast('Only ' + ALLOWED_ADMIN_EMAIL + ' can hold Admin access','err');
   const {error}=await sb.from('profiles').update({role}).eq('id',userId);
   if(error)return toast('Failed: '+error.message,'err');
   toast('Role updated to '+role,'ok');loadUsers();
@@ -622,14 +733,14 @@ async function loadFailed(){
   const tb=document.getElementById('failed-body');
   if(!data?.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;padding:40px"><div style="font-size:28px;margin-bottom:8px">&#x2705;</div><div style="color:var(--gray)">No failed jobs</div></td></tr>';return;}
   tb.innerHTML=data.map(o=>`<tr>
-    <td><strong style="color:var(--blue);font-family:var(--font-h)">${o.token||'&#x2014;'}</strong></td>
-    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.file_name}</td>
-    <td>${o.shops?.name||'&#x2014;'}</td>
+    <td><strong style="color:var(--blue);font-family:var(--font-h)">${escHtml(o.token||'—')}</strong></td>
+    <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(o.file_name)}</td>
+    <td>${escHtml(o.shops?.name||'—')}</td>
     <td>${fmtRs(o.amount_total)}</td>
-    <td><span class="badge b-${o.payment_status==='paid'?'completed':'pending'}">${o.payment_status}</span></td>
+    <td><span class="badge b-${o.payment_status==='paid'?'completed':'pending'}">${escHtml(o.payment_status)}</span></td>
     <td style="color:var(--gray)">${timeAgo(o.created_at)}</td>
     <td><div style="display:flex;gap:6px">
-      <button class="btn btn-warn btn-sm" onclick="requeue('${o.id}')">&#x21BB; Requeue</button>
+      <button class="btn btn-warn btn-sm" onclick="requeue('${escHtml(o.id)}')">&#x21BB; Requeue</button>
       <button class="btn btn-g btn-sm" onclick="showOrderModal(${escJ(o)})">Details</button>
     </div></td>
   </tr>`).join('');
@@ -642,24 +753,24 @@ async function requeue(orderId){
 }
 
 function showOrderModal(o){
-  document.getElementById('om-title').textContent='Order '+(o.token||'&#x2014;');
+  document.getElementById('om-title').textContent='Order '+(o.token||'—');
   document.getElementById('om-body').innerHTML=`
-    <div class="detail-row"><span class="detail-key">File</span><span class="detail-val">${o.file_name}</span></div>
-    <div class="detail-row"><span class="detail-key">Shop</span><span class="detail-val">${o.shops?.name||o.shop_id}</span></div>
-    <div class="detail-row"><span class="detail-key">User</span><span class="detail-val">${o.profiles?.name||'&#x2014;'}</span></div>
+    <div class="detail-row"><span class="detail-key">File</span><span class="detail-val">${escHtml(o.file_name)}</span></div>
+    <div class="detail-row"><span class="detail-key">Shop</span><span class="detail-val">${escHtml(o.shops?.name||o.shop_id)}</span></div>
+    <div class="detail-row"><span class="detail-key">User</span><span class="detail-val">${escHtml(o.profiles?.name||'—')}</span></div>
     <div class="detail-row"><span class="detail-key">Color</span><span class="detail-val">${o.color_mode==='bw'?'Black & White':'Colour'}</span></div>
-    <div class="detail-row"><span class="detail-key">Paper</span><span class="detail-val">${o.paper_size}</span></div>
-    <div class="detail-row"><span class="detail-key">Sides</span><span class="detail-val">${o.sides}</span></div>
-    <div class="detail-row"><span class="detail-key">Copies</span><span class="detail-val">${o.copies}</span></div>
+    <div class="detail-row"><span class="detail-key">Paper</span><span class="detail-val">${escHtml(o.paper_size)}</span></div>
+    <div class="detail-row"><span class="detail-key">Sides</span><span class="detail-val">${escHtml(o.sides)}</span></div>
+    <div class="detail-row"><span class="detail-key">Copies</span><span class="detail-val">${escHtml(o.copies)}</span></div>
     <div class="detail-row"><span class="detail-key">Priority</span><span class="detail-val">${o.is_priority?'&#x26A1; Yes':'No'}</span></div>
-    <div class="detail-row"><span class="detail-key">Payment</span><span class="detail-val">${o.payment_mode} &middot; ${o.payment_status}</span></div>
+    <div class="detail-row"><span class="detail-key">Payment</span><span class="detail-val">${escHtml(o.payment_mode)} &middot; ${escHtml(o.payment_status)}</span></div>
     <div class="detail-row"><span class="detail-key">Total</span><span class="detail-val">${fmtRs(o.amount_total)}</span></div>
     <div class="detail-row"><span class="detail-key">Shop share</span><span class="detail-val" style="color:var(--green)">${fmtRs(o.amount_shop)}</span></div>
     <div class="detail-row"><span class="detail-key">Platform share</span><span class="detail-val" style="color:var(--blue)">${fmtRs(o.amount_platform)}</span></div>
-    <div class="detail-row"><span class="detail-key">Status</span><span class="detail-val"><span class="badge b-${o.status}">${o.status}</span></span></div>
-    ${o.notes?`<div class="detail-row"><span class="detail-key">Notes</span><span class="detail-val">${o.notes}</span></div>`:''}
+    <div class="detail-row"><span class="detail-key">Status</span><span class="detail-val"><span class="badge b-${escHtml(o.status)}">${escHtml(o.status)}</span></span></div>
+    ${o.notes?`<div class="detail-row"><span class="detail-key">Notes</span><span class="detail-val">${escHtml(o.notes)}</span></div>`:''}
     <div class="detail-row"><span class="detail-key">Date</span><span class="detail-val">${fmtDate(o.created_at)}</span></div>
-    ${o.status==='failed'?`<div style="margin-top:16px"><button class="btn btn-warn btn-full" onclick="requeue('${o.id}');closeModal('order-modal')">&#x21BB; Requeue this order</button></div>`:''}
+    ${o.status==='failed'?`<div style="margin-top:16px"><button class="btn btn-warn btn-full" onclick="requeue('${escHtml(o.id)}');closeModal('order-modal')">&#x21BB; Requeue this order</button></div>`:''}
   `;
   openModal('order-modal');
 }
@@ -667,13 +778,15 @@ function showOrderModal(o){
 function showShopModal(s){
   document.getElementById('sm-title').textContent=s.name;
   document.getElementById('sm-body').innerHTML=`
-    <div class="detail-row"><span class="detail-key">Owner</span><span class="detail-val">${s.profiles?.name||'&#x2014;'}<br><small style="color:var(--gray)">${s.profiles?.email||'&#x2014;'}</small></span></div>
-    <div class="detail-row"><span class="detail-key">Address</span><span class="detail-val">${s.address}</span></div>
-    <div class="detail-row"><span class="detail-key">Shop code</span><span class="detail-val"><code style="background:var(--surf2);padding:2px 8px;border-radius:6px">${s.shop_code||'&#x2014;'}</code></span></div>
-    <div class="detail-row"><span class="detail-key">Status</span><span class="detail-val"><span class="badge b-${s.status}">${s.status}</span></span></div>
+    <div class="detail-row"><span class="detail-key">Owner</span><span class="detail-val">${escHtml(s.profiles?.name||'—')}<br><small style="color:var(--gray)">${escHtml(s.profiles?.email||'—')}</small></span></div>
+    <div class="detail-row"><span class="detail-key">Address</span><span class="detail-val">${escHtml(s.address)}</span></div>
+    <div class="detail-row"><span class="detail-key">Shop code</span><span class="detail-val"><code style="background:var(--surf2);padding:2px 8px;border-radius:6px">${escHtml(s.shop_code||'—')}</code></span></div>
+    <div class="detail-row"><span class="detail-key">Approval</span><span class="detail-val">${s.is_approved?'<span class="badge b-open">✓ Confirmed</span>':'<span class="badge b-pending">⏳ Pending Confirmation</span>'}</span></div>
+    <div class="detail-row"><span class="detail-key">Status</span><span class="detail-val"><span class="badge b-${escHtml(s.status)}">${escHtml(s.status)}</span></span></div>
     <div class="detail-row"><span class="detail-key">Registered</span><span class="detail-val">${fmtDate(s.created_at)}</span></div>
     <div style="display:flex;gap:8px;margin-top:16px">
-      ${s.status!=='offline'?`<button class="btn btn-err btn-full" onclick="setShopStatus('${s.id}','offline');closeModal('shop-modal')">Block shop</button>`:`<button class="btn btn-ok btn-full" onclick="setShopStatus('${s.id}','open');closeModal('shop-modal')">Unblock shop</button>`}
+      ${!s.is_approved?`<button class="btn btn-ok btn-full" onclick="approveShop('${escHtml(s.id)}',true);closeModal('shop-modal')">✓ Confirm &amp; Show to Customers</button>`:`<button class="btn btn-warn btn-full" onclick="approveShop('${escHtml(s.id)}',false);closeModal('shop-modal')">Hide from Customers</button>`}
+      ${s.status!=='offline'?`<button class="btn btn-err btn-full" onclick="setShopStatus('${escHtml(s.id)}','offline');closeModal('shop-modal')">Close shop</button>`:`<button class="btn btn-ok btn-full" onclick="setShopStatus('${escHtml(s.id)}','open');closeModal('shop-modal')">Open shop</button>`}
     </div>
   `;
   openModal('shop-modal');
@@ -682,15 +795,14 @@ function showShopModal(s){
 function showUserModal(u){
   document.getElementById('um-title').textContent=u.name||u.email;
   document.getElementById('um-body').innerHTML=`
-    <div class="detail-row"><span class="detail-key">Name</span><span class="detail-val">${u.name||'&#x2014;'}</span></div>
-    <div class="detail-row"><span class="detail-key">Email</span><span class="detail-val">${u.email||'&#x2014;'}</span></div>
-    <div class="detail-row"><span class="detail-key">Phone</span><span class="detail-val">${u.phone||'&#x2014;'}</span></div>
-    <div class="detail-row"><span class="detail-key">Role</span><span class="detail-val"><span class="badge b-${u.role}">${u.role}</span></span></div>
+    <div class="detail-row"><span class="detail-key">Name</span><span class="detail-val">${escHtml(u.name||'—')}</span></div>
+    <div class="detail-row"><span class="detail-key">Email</span><span class="detail-val">${escHtml(u.email||'—')}</span></div>
+    <div class="detail-row"><span class="detail-key">Phone</span><span class="detail-val">${escHtml(u.phone||'—')}</span></div>
+    <div class="detail-row"><span class="detail-key">Role</span><span class="detail-val"><span class="badge b-${escHtml(u.role)}">${escHtml(u.role)}</span></span></div>
     <div class="detail-row"><span class="detail-key">Joined</span><span class="detail-val">${fmtDate(u.created_at)}</span></div>
     <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
-      ${u.role!=='owner'?`<button class="btn btn-warn" style="flex:1" onclick="setRole('${u.id}','owner',event);closeModal('user-modal')">Make owner</button>`:''}
-      ${u.role!=='admin'?`<button class="btn btn-g" style="flex:1" onclick="setRole('${u.id}','admin',event);closeModal('user-modal')">Make admin</button>`:''}
-      ${u.role!=='customer'?`<button class="btn btn-g" style="flex:1" onclick="setRole('${u.id}','customer',event);closeModal('user-modal')">Make customer</button>`:''}
+      ${u.role!=='owner' && !isAllowedAdminEmail(u.email)?`<button class="btn btn-warn" style="flex:1" onclick="setRole('${escHtml(u.id)}','owner',event);closeModal('user-modal')">Make owner</button>`:''}
+      ${u.role!=='customer' && !isAllowedAdminEmail(u.email)?`<button class="btn btn-g" style="flex:1" onclick="setRole('${escHtml(u.id)}','customer',event);closeModal('user-modal')">Make customer</button>`:''}
     </div>
   `;
   openModal('user-modal');
@@ -706,10 +818,10 @@ async function createShop(){
   if(!profile)return toast('No user found with that email. They must sign up first.','err');
   const {data:existing}=await sb.from('shops').select('id').eq('shop_code',code).maybeSingle();
   if(existing)return toast('Shop code already in use','err');
-  const {error}=await sb.from('shops').insert({owner_id:profile.id,name,address,shop_code:code,status:'open'});
+  const {error}=await sb.from('shops').insert({owner_id:profile.id,name,address,shop_code:code,status:'open',is_approved:true});
   if(error)return toast('Failed: '+error.message,'err');
   await sb.from('profiles').update({role:'owner'}).eq('id',profile.id);
-  toast('Shop created! Owner role assigned.','ok');
+  toast('Shop created & confirmed! Owner role assigned.','ok');
   closeModal('create-shop-modal');
   ['cs-email','cs-name','cs-address','cs-code'].forEach(id=>document.getElementById(id).value='');
   loadShops();
@@ -717,6 +829,13 @@ async function createShop(){
 
 sb.auth.onAuthStateChange(async(event,session)=>{
   if(session?.user){
+    if(!isAllowedAdminEmail(session.user.email)){
+      await sb.auth.signOut();
+      document.getElementById('screen-app').style.display='none';
+      document.getElementById('screen-login').style.display='flex';
+      toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin', 'err');
+      return;
+    }
     const profile = await getAdminProfile(session.user);
     if(profile?.role==='admin'){
       currentUser=session.user;
@@ -724,7 +843,8 @@ sb.auth.onAuthStateChange(async(event,session)=>{
       document.getElementById('screen-app').style.display='block';
       loadOverview();loadShops();loadUsers();
     } else {
-      toast('Signed in as ' + (profile?.role || 'customer') + '. Admin role required.', 'err');
+      await sb.auth.signOut();
+      toast('Access denied — admin role required.', 'err');
     }
   } else {
     document.getElementById('screen-app').style.display='none';

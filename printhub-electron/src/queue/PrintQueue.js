@@ -3,6 +3,7 @@ const fsp = fs.promises;
 const path = require("path");
 const os = require("os");
 const fetch = globalThis.fetch || require("node-fetch");
+const config = require("../config");
 
 // Internal job states used throughout the app
 const STATES = {
@@ -290,17 +291,43 @@ class PrintQueue {
   }
 
   async _downloadFile(url, filename) {
-    if (!url) throw new Error("PDF file is missing for this order.");
+    if (!url || typeof url !== "string") throw new Error("PDF file is missing for this order.");
 
-    const ext = path.extname(filename) || ".pdf";
+    let resolvedUrl = url;
+    if (!resolvedUrl.startsWith("https://") && !resolvedUrl.startsWith("http://")) {
+      if (!this.sb) throw new Error("Supabase client unavailable for storage download.");
+      const { data: signedData, error: signErr } = await this.sb.storage
+        .from("print-files")
+        .createSignedUrl(resolvedUrl, 3600);
+      if (signErr || !signedData?.signedUrl) {
+        throw new Error("Could not sign PDF storage URL.");
+      }
+      resolvedUrl = signedData.signedUrl;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(resolvedUrl);
+    } catch {
+      throw new Error("Invalid PDF download URL.");
+    }
+    const allowedHost = new URL(config.SUPABASE_URL).hostname;
+    if (parsed.protocol !== "https:" || parsed.hostname !== allowedHost) {
+      throw new Error("Blocked untrusted PDF download origin.");
+    }
+
+    const ext = path.extname(path.basename(filename || "document.pdf")) || ".pdf";
     const tmpPath = path.join(this.tempDir, `printhub_${Date.now()}${ext}`);
 
-    const res = await fetch(url);
+    const res = await fetch(resolvedUrl);
     if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
 
     const buffer = typeof res.buffer === 'function'
       ? await res.buffer()
       : Buffer.from(await res.arrayBuffer());
+    if (buffer.length > 52_428_800) {
+      throw new Error("PDF exceeds 50 MB size limit.");
+    }
     await fsp.writeFile(tmpPath, buffer);
     return tmpPath;
   }
@@ -310,9 +337,27 @@ class PrintQueue {
     await this.sb.from("orders").update({ status }).eq("id", orderId);
   }
 
+  async _savePrintJobLog(orderId, fields) {
+    try {
+      const payload = { order_id: orderId, ...fields };
+      const { data: existing } = await this.sb
+        .from("print_jobs")
+        .select("id")
+        .eq("order_id", orderId)
+        .limit(1)
+        .maybeSingle();
+      if (existing?.id) {
+        await this.sb.from("print_jobs").update(payload).eq("id", existing.id);
+      } else {
+        await this.sb.from("print_jobs").insert(payload);
+      }
+    } catch (err) {
+      console.warn("[queue] Failed to save print_jobs log:", err.message);
+    }
+  }
+
   async _logPrint(orderId, printerName) {
-    await this.sb.from("print_jobs").upsert({
-      order_id: orderId,
+    await this._savePrintJobLog(orderId, {
       printer: printerName,
       job_status: "completed",
       printed_at: new Date().toISOString(),
@@ -321,8 +366,7 @@ class PrintQueue {
   }
 
   async _logError(orderId, errMsg) {
-    await this.sb.from("print_jobs").upsert({
-      order_id: orderId,
+    await this._savePrintJobLog(orderId, {
       job_status: "error",
       error_log: errMsg,
     });

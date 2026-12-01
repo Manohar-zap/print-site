@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('ph', {
   getSettings:  ()              => ipcRenderer.invoke('settings:get'),
   saveSettings: (s)             => ipcRenderer.invoke('settings:save', s),
   openLogs:     ()              => ipcRenderer.invoke('logs:open'),
+  getAppVersion:()              => ipcRenderer.invoke('app:version'),
 
   // ── Shop ──────────────────────────────────────────────────────────────────
   getShop:        ()            => ipcRenderer.invoke('shop:get'),

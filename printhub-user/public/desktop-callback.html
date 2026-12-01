@@ -56,18 +56,23 @@
       let refreshToken = params.get('refresh_token');
 
       // Also check query string if code flow
+      const qParams = new URLSearchParams(window.location.search);
       if (!accessToken) {
-        const qParams = new URLSearchParams(window.location.search);
         accessToken = qParams.get('access_token');
         refreshToken = qParams.get('refresh_token');
       }
+      const code = qParams.get('code');
 
-      if (accessToken && refreshToken) {
+      if ((accessToken && refreshToken) || code) {
         try {
           const res = await fetch('http://127.0.0.1:45678/auth-bridge', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken })
+            body: JSON.stringify(
+              accessToken && refreshToken
+                ? { access_token: accessToken, refresh_token: refreshToken }
+                : { code }
+            )
           });
           const data = await res.json();
           if (data.ok) {
