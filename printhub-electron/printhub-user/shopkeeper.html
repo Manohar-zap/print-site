@@ -524,7 +524,8 @@ async function doGoogleLogin() {
     btn.disabled = true;
     btn.innerHTML = `<span>Connecting to Google…</span>`;
   }
-  const redirectUrl = window.location.origin + window.location.pathname;
+  const cleanPath = window.location.pathname.replace(/\.html$/, '') || '/shopkeeper';
+  const redirectUrl = window.location.origin + cleanPath;
   const { error } = await sb.auth.signInWithOAuth({
     provider: 'google',
     options: {
