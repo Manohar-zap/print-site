@@ -26,7 +26,7 @@ try {
   // Copy web files into public
   const entries = fs.readdirSync(__dirname, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === 'public' || entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'printhub-electron') continue;
+    if (entry.name === 'public' || entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'printhub-electron' || entry.name === 'admin.html') continue;
     const srcPath = path.join(__dirname, entry.name);
     const destPath = path.join(publicDir, entry.name);
     if (entry.isFile() && (entry.name.endsWith('.html') || entry.name.endsWith('.js') || entry.name.endsWith('.css') || entry.name.endsWith('.json') || entry.name.endsWith('.svg') || entry.name.endsWith('.png') || entry.name.endsWith('.ico'))) {

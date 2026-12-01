@@ -177,6 +177,7 @@ button{cursor:pointer;font-family:var(--font-b)}
     <div class="fl"><label>Password</label><input class="fi" type="password" id="l-pass" placeholder="&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;" onkeydown="if(event.key==='Enter')doLogin()"/></div>
     <button class="btn btn-p btn-full" onclick="doLogin()">Login &#x2192;</button>
     <p style="margin-top:14px;font-size:12px;color:var(--gray);text-align:center">Restricted to authorized admin: <code style="background:var(--surf2);padding:2px 6px;border-radius:4px">zapmanuu7@gmail.com</code></p>
+    <div id="admin-auth-err" class="hidden" style="margin-top:12px;background:rgba(255,68,68,.12);border:1px solid rgba(255,68,68,.35);color:var(--red);border-radius:9px;padding:10px 12px;font-size:12px;text-align:center"></div>
   </div>
 </div>
 
@@ -373,11 +374,13 @@ function timeAgo(ts){
 function escJ(o){return JSON.stringify(o).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'\\u003c').replace(/>/g,'\\u003e')}
 
 async function doGoogleLogin(){
+  document.getElementById('admin-auth-err')?.classList.add('hidden');
   const redirectUrl = window.location.origin + window.location.pathname;
   const { error } = await sb.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: redirectUrl
+      redirectTo: redirectUrl,
+      queryParams: { prompt: 'select_account' }
     }
   });
   if (error) toast(error.message, 'err');
@@ -827,15 +830,28 @@ async function createShop(){
   loadShops();
 }
 
+function showAdminDenied(email){
+  const msg = email
+    ? `Access denied for ${email} — shopkeepers cannot access Admin. Only ${ALLOWED_ADMIN_EMAIL} is allowed.`
+    : `Access denied — only ${ALLOWED_ADMIN_EMAIL} can access Admin.`;
+  const errEl = document.getElementById('admin-auth-err');
+  if (errEl) {
+    errEl.textContent = msg;
+    errEl.classList.remove('hidden');
+  }
+  toast(msg, 'err');
+}
+
 sb.auth.onAuthStateChange(async(event,session)=>{
   if(session?.user){
     if(!isAllowedAdminEmail(session.user.email)){
       await sb.auth.signOut();
       document.getElementById('screen-app').style.display='none';
       document.getElementById('screen-login').style.display='flex';
-      toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin', 'err');
+      showAdminDenied(session.user.email);
       return;
     }
+    document.getElementById('admin-auth-err')?.classList.add('hidden');
     const profile = await getAdminProfile(session.user);
     if(profile?.role==='admin'){
       currentUser=session.user;
@@ -844,7 +860,7 @@ sb.auth.onAuthStateChange(async(event,session)=>{
       loadOverview();loadShops();loadUsers();
     } else {
       await sb.auth.signOut();
-      toast('Access denied — admin role required.', 'err');
+      showAdminDenied(session.user.email);
     }
   } else {
     document.getElementById('screen-app').style.display='none';
@@ -855,6 +871,11 @@ sb.auth.onAuthStateChange(async(event,session)=>{
 (async()=>{
   const {data}=await sb.auth.getSession();
   if(data.session?.user){
+    if(!isAllowedAdminEmail(data.session.user.email)){
+      await sb.auth.signOut();
+      showAdminDenied(data.session.user.email);
+      return;
+    }
     const profile = await getAdminProfile(data.session.user);
     if(profile?.role==='admin'){
       currentUser=data.session.user;

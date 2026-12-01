@@ -515,7 +515,7 @@ function setAuthMode(mode) {
   btn.textContent = mode === 'login' ? 'Sign In →' : 'Create Account →';
   document.getElementById('auth-sub-msg').textContent = mode === 'login'
     ? 'Enter your credentials to access your dashboard'
-    : 'Create a free shopkeeper account (no admin approval needed)';
+    : 'Create a shopkeeper account (requires Admin confirmation before going live)';
 }
 
 async function doGoogleLogin() {
@@ -528,7 +528,8 @@ async function doGoogleLogin() {
   const { error } = await sb.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: redirectUrl
+      redirectTo: redirectUrl,
+      queryParams: { prompt: 'select_account' }
     }
   });
   if (error) {
@@ -722,13 +723,13 @@ async function initApp(user) {
     }
   } catch (e) {}
 
-  // Redirect Super Admin to Admin Dashboard if they sign into Shopkeeper portal without a shop
+  // Keep Admin and Shopkeeper portals strictly separate
   if ((user.email || '').toLowerCase() === 'zapmanuu7@gmail.com') {
-    toast('Logged in as Admin (zapmanuu7@gmail.com). Redirecting to Admin Dashboard…', 'success');
-    setTimeout(() => {
-      const adminUrl = window.location.origin.includes('admin') ? '/' : '/admin.html';
-      window.location.href = adminUrl;
-    }, 800);
+    await sb.auth.signOut();
+    currentUser = null;
+    document.getElementById('app').classList.remove('visible');
+    document.getElementById('login-screen').style.display = 'flex';
+    toast('Admin account cannot use Shopkeeper portal. Use the Admin portal instead.', 'error');
     return;
   }
 

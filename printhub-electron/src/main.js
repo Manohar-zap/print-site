@@ -338,14 +338,7 @@ function clearSession() {
  */
 async function onAuthenticated(user) {
   if (user.email?.toLowerCase() === 'zapmanuu7@gmail.com') {
-    try {
-      await sb.from('profiles').upsert({
-        id: user.id,
-        email: user.email.toLowerCase(),
-        role: 'admin',
-        name: user.user_metadata?.full_name || 'Admin'
-      });
-    } catch {}
+    return { blockedAdmin: true };
   }
 
   let { data: shop, error: shopErr } = await sb
@@ -406,6 +399,11 @@ ipcMain.handle('auth:login', async (_, { email, password }) => {
 
     saveSession(data.session);
     const shop = await onAuthenticated(data.user);
+    if (shop?.blockedAdmin) {
+      clearSession();
+      await sb.auth.signOut();
+      return { ok: false, error: 'Admin account cannot use the Shopkeeper desktop app. Use a shopkeeper account.' };
+    }
     if (!shop) {
       clearSession();
       await sb.auth.signOut();
@@ -450,7 +448,8 @@ ipcMain.handle('auth:google', async () => {
       provider: 'google',
       options: {
         skipBrowserRedirect: true,
-        redirectTo: 'http://localhost:3000/desktop-callback.html'
+        redirectTo: 'http://localhost:3000/desktop-callback.html',
+        queryParams: { prompt: 'select_account' }
       }
     });
 
@@ -560,6 +559,11 @@ ipcMain.handle('auth:google', async () => {
 
                   saveSession(data.session);
                   const shop = await onAuthenticated(data.user);
+                  if (shop?.blockedAdmin) {
+                    clearSession();
+                    await sb.auth.signOut().catch(() => {});
+                    return finish({ ok: false, error: 'Admin account cannot use the Shopkeeper desktop app. Use a shopkeeper account.' });
+                  }
                   if (!shop) {
                     return finish({ ok: false, error: 'Signed in, but no shop is linked to this account.' });
                   }
@@ -780,8 +784,13 @@ app.whenReady().then(async () => {
       });
       if (!error && data?.session && data?.user) {
         saveSession(data.session); // update with refreshed tokens
-        await onAuthenticated(data.user);
-        console.log('[auth] Session restored for:', data.user.email);
+        const shop = await onAuthenticated(data.user);
+        if (shop?.blockedAdmin) {
+          clearSession();
+          await sb.auth.signOut().catch(() => {});
+        } else {
+          console.log('[auth] Session restored for:', data.user.email);
+        }
       } else {
         console.warn('[auth] Session restore failed:', error?.message);
         clearSession();
