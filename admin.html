@@ -173,10 +173,10 @@ button{cursor:pointer;font-family:var(--font-b)}
 
     <div class="login-divider"><span>or with password</span></div>
 
-    <div class="fl"><label>Admin email</label><input class="fi" type="email" id="l-email" placeholder="zapmanuu7@gmail.com"/></div>
+    <div class="fl"><label>Admin email</label><input class="fi" type="email" id="l-email" placeholder="admin@printhub.com"/></div>
     <div class="fl"><label>Password</label><input class="fi" type="password" id="l-pass" placeholder="&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;&#x2022;" onkeydown="if(event.key==='Enter')doLogin()"/></div>
     <button class="btn btn-p btn-full" onclick="doLogin()">Login &#x2192;</button>
-    <p style="margin-top:14px;font-size:12px;color:var(--gray);text-align:center">Restricted to authorized admin: <code style="background:var(--surf2);padding:2px 6px;border-radius:4px">zapmanuu7@gmail.com</code></p>
+    <p style="margin-top:14px;font-size:12px;color:var(--gray);text-align:center">Restricted to authorized administrator accounts only.</p>
     <div id="admin-auth-err" class="hidden" style="margin-top:12px;background:rgba(255,68,68,.12);border:1px solid rgba(255,68,68,.35);color:var(--red);border-radius:9px;padding:10px 12px;font-size:12px;text-align:center"></div>
     <p style="margin-top:10px;font-size:12px;color:var(--gray);text-align:center">Looking for the Shopkeeper dashboard? <a href="https://print-site-gules.vercel.app/shopkeeper" style="color:var(--blue);text-decoration:none;font-weight:500">Go to Shopkeeper Portal →</a></p>
   </div>
@@ -387,41 +387,27 @@ async function doGoogleLogin(){
   if (error) toast(error.message, 'err');
 }
 
-const ALLOWED_ADMIN_EMAIL = 'zapmanuu7@gmail.com';
-
-function isAllowedAdminEmail(email) {
-  return (email || '').trim().toLowerCase() === ALLOWED_ADMIN_EMAIL;
-}
-
 async function getAdminProfile(user) {
-  if (!user || !isAllowedAdminEmail(user.email)) return null;
-  const emailLower = (user.email || '').toLowerCase();
-  let { data: profile } = await sb.from('profiles').select('role,name').eq('id', user.id).maybeSingle();
-
-  if (!profile || profile.role !== 'admin') {
-    const name = profile?.name || user.user_metadata?.full_name || emailLower.split('@')[0];
-    await sb.from('profiles').upsert({
-      id: user.id,
-      email: emailLower,
-      role: 'admin',
-      name: name
-    });
-    profile = { role: 'admin', name };
-  }
+  if (!user) return null;
+  const [{ data: profile }, { data: isAdm }] = await Promise.all([
+    sb.from('profiles').select('role,name').eq('id', user.id).maybeSingle(),
+    sb.rpc('is_admin')
+  ]);
+  if (!isAdm || profile?.role !== 'admin') return null;
   return profile;
 }
 
 async function doLogin(){
+  document.getElementById('admin-auth-err')?.classList.add('hidden');
   const email=document.getElementById('l-email').value.trim();
   const pw=document.getElementById('l-pass').value;
   if(!email||!pw)return toast('Fill in all fields','err');
-  if(!isAllowedAdminEmail(email))return toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin','err');
   const {data,error}=await sb.auth.signInWithPassword({email,password:pw});
   if(error)return toast(error.message,'err');
   const profile = await getAdminProfile(data.user);
   if(!profile||profile.role!=='admin'){
     await sb.auth.signOut();
-    return toast('Access denied — only ' + ALLOWED_ADMIN_EMAIL + ' can access Admin', 'err');
+    return showAdminDenied();
   }
   currentUser=data.user;
   document.getElementById('screen-login').style.display='none';
@@ -726,7 +712,7 @@ function filterUsers(q){
 
 async function setRole(userId,role,e){
   e.stopPropagation();
-  if(role==='admin')return toast('Only ' + ALLOWED_ADMIN_EMAIL + ' can hold Admin access','err');
+  if(role==='admin')return toast('Admin role cannot be assigned from this panel','err');
   const {error}=await sb.from('profiles').update({role}).eq('id',userId);
   if(error)return toast('Failed: '+error.message,'err');
   toast('Role updated to '+role,'ok');loadUsers();
@@ -805,8 +791,8 @@ function showUserModal(u){
     <div class="detail-row"><span class="detail-key">Role</span><span class="detail-val"><span class="badge b-${escHtml(u.role)}">${escHtml(u.role)}</span></span></div>
     <div class="detail-row"><span class="detail-key">Joined</span><span class="detail-val">${fmtDate(u.created_at)}</span></div>
     <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
-      ${u.role!=='owner' && !isAllowedAdminEmail(u.email)?`<button class="btn btn-warn" style="flex:1" onclick="setRole('${escHtml(u.id)}','owner',event);closeModal('user-modal')">Make owner</button>`:''}
-      ${u.role!=='customer' && !isAllowedAdminEmail(u.email)?`<button class="btn btn-g" style="flex:1" onclick="setRole('${escHtml(u.id)}','customer',event);closeModal('user-modal')">Make customer</button>`:''}
+      ${u.role!=='owner' && u.role!=='admin'?`<button class="btn btn-warn" style="flex:1" onclick="setRole('${escHtml(u.id)}','owner',event);closeModal('user-modal')">Make owner</button>`:''}
+      ${u.role!=='customer' && u.role!=='admin'?`<button class="btn btn-g" style="flex:1" onclick="setRole('${escHtml(u.id)}','customer',event);closeModal('user-modal')">Make customer</button>`:''}
     </div>
   `;
   openModal('user-modal');
@@ -831,10 +817,8 @@ async function createShop(){
   loadShops();
 }
 
-function showAdminDenied(email){
-  const msg = email
-    ? `Access denied for ${email} — shopkeepers cannot access Admin. Only ${ALLOWED_ADMIN_EMAIL} is allowed.`
-    : `Access denied — only ${ALLOWED_ADMIN_EMAIL} can access Admin.`;
+function showAdminDenied(){
+  const msg = 'Access denied — this account is not authorized for Admin access. Shopkeepers should use the Shopkeeper Portal.';
   const errEl = document.getElementById('admin-auth-err');
   if (errEl) {
     errEl.textContent = msg;
@@ -845,23 +829,18 @@ function showAdminDenied(email){
 
 sb.auth.onAuthStateChange(async(event,session)=>{
   if(session?.user){
-    if(!isAllowedAdminEmail(session.user.email)){
-      await sb.auth.signOut();
-      document.getElementById('screen-app').style.display='none';
-      document.getElementById('screen-login').style.display='flex';
-      showAdminDenied(session.user.email);
-      return;
-    }
-    document.getElementById('admin-auth-err')?.classList.add('hidden');
     const profile = await getAdminProfile(session.user);
     if(profile?.role==='admin'){
+      document.getElementById('admin-auth-err')?.classList.add('hidden');
       currentUser=session.user;
       document.getElementById('screen-login').style.display='none';
       document.getElementById('screen-app').style.display='block';
       loadOverview();loadShops();loadUsers();
     } else {
       await sb.auth.signOut();
-      showAdminDenied(session.user.email);
+      document.getElementById('screen-app').style.display='none';
+      document.getElementById('screen-login').style.display='flex';
+      showAdminDenied();
     }
   } else {
     document.getElementById('screen-app').style.display='none';
@@ -872,17 +851,15 @@ sb.auth.onAuthStateChange(async(event,session)=>{
 (async()=>{
   const {data}=await sb.auth.getSession();
   if(data.session?.user){
-    if(!isAllowedAdminEmail(data.session.user.email)){
-      await sb.auth.signOut();
-      showAdminDenied(data.session.user.email);
-      return;
-    }
     const profile = await getAdminProfile(data.session.user);
     if(profile?.role==='admin'){
       currentUser=data.session.user;
       document.getElementById('screen-login').style.display='none';
       document.getElementById('screen-app').style.display='block';
       loadOverview();loadShops();loadUsers();
+    } else {
+      await sb.auth.signOut();
+      showAdminDenied();
     }
   }
 })();

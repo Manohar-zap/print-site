@@ -297,12 +297,15 @@ body{background:var(--black);color:var(--white);font-family:var(--font-b);font-s
 
       <!-- PAGE: QUEUE -->
       <div class="page active" id="page-queue">
-        <div id="approval-banner" class="hidden" style="background:rgba(255,170,0,.1);border:1px solid rgba(255,170,0,.35);border-radius:12px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div id="approval-banner" class="hidden" style="background:rgba(255,170,0,.1);border:1px solid rgba(255,170,0,.35);border-radius:12px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
           <div>
-            <div style="font-weight:700;color:var(--amber);font-size:14px">⏳ Waiting for Admin Confirmation</div>
-            <div style="font-size:12px;color:var(--gray);margin-top:2px">Your shop account is created, but it stays hidden from customers until the Admin confirms it.</div>
+            <div style="font-weight:700;color:var(--amber);font-size:14px">⏳ Request Sent to Admin for Approval</div>
+            <div style="font-size:12px;color:var(--gray);margin-top:2px">Your shopkeeper account request has been sent to the Admin. Once approved, your shop will appear to customers.</div>
           </div>
-          <span style="background:rgba(255,170,0,.15);color:var(--amber);border:1px solid rgba(255,170,0,.3);padding:4px 12px;border-radius:100px;font-size:11px;font-weight:600;white-space:nowrap">Pending Approval</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn btn-ghost btn-sm" onclick="showPage('settings', document.querySelectorAll('.nav-item')[3])">Edit Shop Info</button>
+            <span style="background:rgba(255,170,0,.15);color:var(--amber);border:1px solid rgba(255,170,0,.3);padding:4px 12px;border-radius:100px;font-size:11px;font-weight:600;white-space:nowrap">Pending Approval</span>
+          </div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
           <div class="page-title" style="margin-bottom:0">Print Queue</div>
@@ -724,30 +727,47 @@ async function initApp(user) {
     }
   } catch (e) {}
 
-  // Keep Admin and Shopkeeper portals strictly separate
-  if ((user.email || '').toLowerCase() === 'zapmanuu7@gmail.com') {
-    await sb.auth.signOut();
-    currentUser = null;
-    document.getElementById('app').classList.remove('visible');
-    document.getElementById('login-screen').style.display = 'flex';
-    toast('Admin account cannot use Shopkeeper portal. Use the Admin portal instead.', 'error');
-    return;
-  }
-
-  // Load shop
+  // Keep Admin and Shopkeeper portals strictly separate (checked server-side via is_admin RPC)
   try {
-    const { data: shop, error } = await sb.from('shops').select('*').eq('owner_id', user.id).maybeSingle();
-    if (!shop) {
-      // New user without a registered shop — display easy 1-step registration popup
-      const userDisplayName = user.user_metadata?.full_name || user.user_metadata?.name || (user.email ? user.email.split('@')[0] : '');
-      if (userDisplayName && !document.getElementById('reg-name').value) {
-        document.getElementById('reg-name').value = `${userDisplayName}'s Print Shop`;
-      }
-      if (!document.getElementById('reg-code').value) {
-        document.getElementById('reg-code').value = 'PH-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-      }
-      document.getElementById('register-modal').classList.remove('hidden');
+    const { data: isAdm } = await sb.rpc('is_admin');
+    if (isAdm === true) {
+      await sb.auth.signOut();
+      currentUser = null;
+      document.getElementById('app').classList.remove('visible');
+      document.getElementById('login-screen').style.display = 'flex';
+      toast('Admin account cannot use Shopkeeper portal. Use the Admin portal instead.', 'error');
       return;
+    }
+  } catch (e) {}
+
+  // Load shop (or automatically submit approval request on first Google/email sign-in)
+  try {
+    let { data: shop, error } = await sb.from('shops').select('*').eq('owner_id', user.id).maybeSingle();
+    if (!shop) {
+      const displayName = (user.user_metadata?.full_name || user.user_metadata?.name || (user.email ? user.email.split('@')[0] : 'My')).trim();
+      const autoName = `${displayName}'s Print Shop`;
+      const autoCode = 'PH-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+      const { data: createdShop, error: createErr } = await sb.from('shops').insert({
+        owner_id: user.id,
+        name: autoName,
+        address: 'Address pending (update in Settings)',
+        shop_code: autoCode,
+        status: 'open',
+        is_approved: false,
+        auto_print: false
+      }).select().single();
+
+      if (createErr || !createdShop) {
+        // Fallback to manual modal if auto-create hit a conflict
+        document.getElementById('reg-name').value = autoName;
+        document.getElementById('reg-code').value = 'PH-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+        document.getElementById('register-modal').classList.remove('hidden');
+        return;
+      }
+
+      sb.from('profiles').update({ role: 'owner' }).eq('id', user.id).then(() => {}).catch(() => {});
+      shop = createdShop;
+      toast('✅ Request sent to Admin for approval! You can update your shop details in Settings.', 'info');
     }
     currentShop = shop;
     applyApprovalUI(shop);

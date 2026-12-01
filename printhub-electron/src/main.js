@@ -337,9 +337,12 @@ function clearSession() {
  * realtime subscription — then notify the renderer.
  */
 async function onAuthenticated(user) {
-  if (user.email?.toLowerCase() === 'zapmanuu7@gmail.com') {
-    return { blockedAdmin: true };
-  }
+  try {
+    const { data: isAdm } = await sb.rpc('is_admin');
+    if (isAdm === true) {
+      return { blockedAdmin: true };
+    }
+  } catch {}
 
   let { data: shop, error: shopErr } = await sb
     .from('shops')
